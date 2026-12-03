@@ -29,11 +29,11 @@
     const autoPaste = autoPasteCheckbox?.checked ?? true;
     if (targetLabel) {
       targetLabel.textContent = autoPaste
-        ? 'Focused Editor · Wayland Portal'
-        : 'Wayland Portal Clipboard';
+        ? 'Focused Window · GNOME Helper / Portal'
+        : 'Clipboard · GNOME Helper / Portal';
     }
     if (modePill) {
-      modePill.textContent = autoPaste ? 'Auto-paste (Ctrl+V)' : 'Clipboard only';
+      modePill.textContent = autoPaste ? 'Auto (Ctrl+V / Terminal)' : 'Clipboard only';
     }
   }
 

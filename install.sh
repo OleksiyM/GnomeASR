@@ -10,6 +10,7 @@ asr_install() (
 
     repo=OleksiyM/GnomeASR
     app_id=io.github.OleksiyM.GnomeASR
+    uuid=gnome-asr@oleksiym.github.io
     app_dir=${GNOME_ASR_APP_DIR:-"$HOME/Applications/GnomeASR"}
     data_dir=${XDG_DATA_HOME:-"$HOME/.local/share"}
     config_dir=${XDG_CONFIG_HOME:-"$HOME/.config"}
@@ -123,9 +124,29 @@ asr_install() (
         gtk-update-icon-cache -q -t "$data_dir/icons/hicolor" 2>/dev/null || true
     fi
 
+    helper_installed=no
+    helper_active=no
+    if [[ -f "$app_dir/extension/metadata.json" && -f "$app_dir/extension/extension.js" ]]; then
+        ext_dir="$data_dir/gnome-shell/extensions/$uuid"
+        rm -rf -- "$ext_dir"
+        install -d "$ext_dir"
+        install -m 0644 "$app_dir/extension/metadata.json" "$app_dir/extension/extension.js" "$ext_dir/"
+        helper_installed=yes
+        if command -v gnome-extensions >/dev/null && gnome-extensions info "$uuid" >/dev/null 2>&1; then
+            gnome-extensions enable "$uuid" 2>/dev/null || true
+            helper_active=yes
+        fi
+    fi
+
     printf '%s\n' '' \
         '🎉 GnomeASR is installed and ready to launch!' \
         '💡 Search for "GnomeASR" in your GNOME App Grid or run:' \
         "   $app_dir/gnome-asr &"
+    if [[ $helper_installed == yes && $helper_active == no ]]; then
+        printf '%s\n' '' \
+            '✨ Optional GNOME Helper installed (silent paste without the Remote Desktop indicator):' \
+            '   Log out and back in once, then run:' \
+            "   gnome-extensions enable $uuid"
+    fi
 )
 asr_install "$@"

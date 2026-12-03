@@ -1,9 +1,9 @@
 use crate::config::{
-    APP_ID, Config, DEFAULT_STYLE_PROMPT, DictationLanguage, PasteShortcut, SecretStore,
-    ThemePreference, UiLanguage, WhisperModel,
+    APP_ID, Config, DEFAULT_STYLE_PROMPT, DictationLanguage, PasteBackend, PasteShortcut,
+    SecretStore, ThemePreference, UiLanguage, WhisperModel,
 };
 use crate::i18n::tr;
-use crate::paste::PortalPaster;
+use crate::paste::{self, PortalPaster};
 use crate::shortcuts::{
     ShortcutSyncState, format_binding_display, is_preset_binding, normalize_captured_shortcut,
     preset_shortcuts, sync_gnome_shortcut,
@@ -420,19 +420,111 @@ fn show_settings_window_at(
         .build();
     {
         let cfg_cell = config.clone();
+        let paster_cell = paster.clone();
         let cb = callbacks.on_config_changed.clone();
         autopaste_row.connect_active_notify(move |row| {
+            let active = row.is_active();
             {
                 let mut cfg = cfg_cell.borrow_mut();
-                cfg.auto_paste = row.is_active();
+                cfg.auto_paste = active;
                 let _ = cfg.save();
+            }
+            if !active {
+                let p = paster_cell.clone();
+                glib::spawn_future_local(async move {
+                    p.close_session().await;
+                });
             }
             cb();
         });
     }
     group_paste.add(&autopaste_row);
 
+    let backend_list = StringList::new(&[
+        tr(lang, "paste_backend_auto"),
+        tr(lang, "paste_backend_portal"),
+    ]);
+    let initial_backend = config.borrow().paste_backend;
+    let backend_row = adw::ComboRow::builder()
+        .title(tr(lang, "paste_backend_row"))
+        .subtitle(match initial_backend {
+            PasteBackend::Auto => tr(lang, "paste_backend_checking"),
+            PasteBackend::Portal => tr(lang, "paste_backend_portal_forced"),
+        })
+        .model(&backend_list)
+        .selected(match initial_backend {
+            PasteBackend::Auto => 0,
+            PasteBackend::Portal => 1,
+        })
+        .use_markup(false)
+        .build();
+    if initial_backend == PasteBackend::Auto {
+        let row_w = backend_row.downgrade();
+        let cfg_c = config.clone();
+        glib::spawn_future_local(async move {
+            let ver = paste::helper_version().await;
+            if let Some(row) = row_w.upgrade()
+                && cfg_c.borrow().paste_backend == PasteBackend::Auto
+            {
+                let ui_l = cfg_c.borrow().ui_language;
+                match ver {
+                    Some(v) => {
+                        row.set_subtitle(&format!("{} (v{v})", tr(ui_l, "paste_backend_helper_ok")))
+                    }
+                    None => row.set_subtitle(tr(ui_l, "paste_backend_helper_missing")),
+                }
+            }
+        });
+    }
+    {
+        let cfg_cell = config.clone();
+        let paster_cell = paster.clone();
+        let cb = callbacks.on_config_changed.clone();
+        backend_row.connect_selected_notify(move |row| {
+            let backend = if row.selected() == 1 {
+                PasteBackend::Portal
+            } else {
+                PasteBackend::Auto
+            };
+            let ui_l = {
+                let mut cfg = cfg_cell.borrow_mut();
+                cfg.paste_backend = backend;
+                let _ = cfg.save();
+                cfg.ui_language
+            };
+            if backend == PasteBackend::Portal {
+                row.set_subtitle(tr(ui_l, "paste_backend_portal_forced"));
+            } else {
+                row.set_subtitle(tr(ui_l, "paste_backend_checking"));
+                let row_w = row.downgrade();
+                let cfg_c = cfg_cell.clone();
+                let paster_c = paster_cell.clone();
+                glib::spawn_future_local(async move {
+                    let ver = paste::helper_version().await;
+                    if let Some(r) = row_w.upgrade()
+                        && cfg_c.borrow().paste_backend == PasteBackend::Auto
+                    {
+                        let l = cfg_c.borrow().ui_language;
+                        match ver {
+                            Some(v) => {
+                                paster_c.close_session().await;
+                                r.set_subtitle(&format!(
+                                    "{} (v{v})",
+                                    tr(l, "paste_backend_helper_ok")
+                                ));
+                            }
+                            None => r.set_subtitle(tr(l, "paste_backend_helper_missing")),
+                        }
+                    }
+                });
+            }
+            cb();
+        });
+    }
+    group_paste.add(&backend_row);
+
     let shortcut_list = StringList::new(&[
+        tr(lang, "paste_shortcut_auto"),
         PasteShortcut::CtrlV.display_name(),
         PasteShortcut::ShiftInsert.display_name(),
         PasteShortcut::CtrlShiftV.display_name(),
@@ -442,9 +534,10 @@ fn show_settings_window_at(
         .subtitle(tr(lang, "paste_shortcut_desc"))
         .model(&shortcut_list)
         .selected(match config.borrow().paste_shortcut {
-            PasteShortcut::CtrlV => 0,
-            PasteShortcut::ShiftInsert => 1,
-            PasteShortcut::CtrlShiftV => 2,
+            PasteShortcut::Auto => 0,
+            PasteShortcut::CtrlV => 1,
+            PasteShortcut::ShiftInsert => 2,
+            PasteShortcut::CtrlShiftV => 3,
         })
         .use_markup(false)
         .build();
@@ -453,9 +546,10 @@ fn show_settings_window_at(
         let cb = callbacks.on_config_changed.clone();
         paste_key_row.connect_selected_notify(move |row| {
             let shortcut = match row.selected() {
-                1 => PasteShortcut::ShiftInsert,
-                2 => PasteShortcut::CtrlShiftV,
-                _ => PasteShortcut::CtrlV,
+                1 => PasteShortcut::CtrlV,
+                2 => PasteShortcut::ShiftInsert,
+                3 => PasteShortcut::CtrlShiftV,
+                _ => PasteShortcut::Auto,
             };
             {
                 let mut cfg = cfg_cell.borrow_mut();

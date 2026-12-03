@@ -98,8 +98,17 @@ impl ThemePreference {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum PasteBackend {
+    #[default]
+    Auto,
+    Portal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum PasteShortcut {
     #[default]
+    Auto,
     CtrlV,
     ShiftInsert,
     CtrlShiftV,
@@ -108,14 +117,24 @@ pub enum PasteShortcut {
 impl PasteShortcut {
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::Auto => "Auto",
             Self::CtrlV => "Ctrl+V",
             Self::ShiftInsert => "Shift+Insert",
             Self::CtrlShiftV => "Ctrl+Shift+V",
         }
     }
 
+    pub fn as_helper_mode(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::CtrlV => "ctrl_v",
+            Self::ShiftInsert => "shift_insert",
+            Self::CtrlShiftV => "ctrl_shift_v",
+        }
+    }
+
     pub fn all() -> &'static [Self] {
-        &[Self::CtrlV, Self::ShiftInsert, Self::CtrlShiftV]
+        &[Self::Auto, Self::CtrlV, Self::ShiftInsert, Self::CtrlShiftV]
     }
 }
 
@@ -129,6 +148,7 @@ pub struct Config {
     pub max_recording_secs: u32,
     pub temperature: f32,
     pub auto_paste: bool,
+    pub paste_backend: PasteBackend,
     pub paste_shortcut: PasteShortcut,
     pub hotkey_binding: String,
     pub show_popup_on_hotkey: bool,
@@ -147,6 +167,7 @@ impl Default for Config {
             max_recording_secs: 180,
             temperature: 0.0,
             auto_paste: true,
+            paste_backend: PasteBackend::default(),
             paste_shortcut: PasteShortcut::default(),
             hotkey_binding: "<Super>z".to_string(),
             show_popup_on_hotkey: false,
@@ -391,6 +412,7 @@ mod tests {
             max_recording_secs: 300,
             temperature: 0.2,
             auto_paste: false,
+            paste_backend: PasteBackend::Portal,
             paste_shortcut: PasteShortcut::CtrlShiftV,
             hotkey_binding: "<Control><Shift>k".to_string(),
             show_popup_on_hotkey: true,
@@ -411,6 +433,7 @@ mod tests {
         assert_eq!(loaded.max_recording_secs, 300);
         assert!((loaded.temperature - 0.2).abs() < 1e-6);
         assert!(!loaded.auto_paste);
+        assert_eq!(loaded.paste_backend, PasteBackend::Portal);
         assert_eq!(loaded.paste_shortcut, PasteShortcut::CtrlShiftV);
         assert_eq!(loaded.hotkey_binding, "<Control><Shift>k");
         assert!(loaded.show_popup_on_hotkey);
@@ -425,6 +448,8 @@ mod tests {
         assert_eq!(sanitized.temperature, 1.0);
         assert_eq!(sanitized.style_prompt, DEFAULT_STYLE_PROMPT);
         assert_eq!(sanitized.model, WhisperModel::WhisperLargeV3Turbo);
+        assert_eq!(sanitized.paste_backend, PasteBackend::Auto);
+        assert_eq!(sanitized.paste_shortcut, PasteShortcut::Auto);
 
         // Unmodified legacy v1 prompt should auto-migrate to the clean EN+RU prompt.
         let legacy_toml = format!("style_prompt = {:?}\n", LEGACY_STYLE_PROMPT_V1);

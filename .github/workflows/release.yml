@@ -79,7 +79,7 @@ jobs:
             -w /workspace \
             fedora:44 \
             bash -euxo pipefail -c '
-              dnf install -y git cargo rust gtk4-devel libadwaita-devel libsoup3-devel cairo-devel pkgconf gcc findutils tar gzip
+              dnf install -y --setopt=install_weak_deps=False --nodocs git cargo rust gtk4-devel libadwaita-devel libsoup3-devel cairo-devel pkgconf gcc findutils tar gzip
               git config --global --add safe.directory /workspace
               cargo test --locked
               SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) ./scripts/build-package.sh

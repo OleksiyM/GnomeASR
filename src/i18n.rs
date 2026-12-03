@@ -117,12 +117,18 @@ fn tr_en(key: &'static str) -> &'static str {
         "dur_10m" => "10 minutes",
         "group_autopaste" => "Smart Auto-Paste (Wayland)",
         "auto_paste_row" => "Auto-paste after transcription",
-        "auto_paste_desc" => {
-            "Copies text to clipboard and simulates paste via GNOME RemoteDesktop portal (no extension needed)."
-        }
+        "auto_paste_desc" => "Copies text to clipboard and pastes it into the focused window.",
+        "paste_backend_row" => "Clipboard & Paste Method",
+        "paste_backend_auto" => "Auto",
+        "paste_backend_portal" => "Portal only",
+        "paste_backend_checking" => "Checking GNOME Shell Helper…",
+        "paste_backend_helper_ok" => "GNOME Helper active — no Remote Desktop indicator",
+        "paste_backend_helper_missing" => "GNOME Helper not enabled — using RemoteDesktop portal",
+        "paste_backend_portal_forced" => "Always uses GNOME RemoteDesktop & Clipboard portals",
+        "paste_shortcut_auto" => "Auto",
         "paste_shortcut_row" => "Paste Keystroke",
         "paste_shortcut_desc" => {
-            "Use Ctrl+V for editors/browsers, or Shift+Insert / Ctrl+Shift+V for terminals."
+            "Auto uses Ctrl+Shift+V in terminals and Ctrl+V elsewhere when GNOME Helper is active (defaults to Ctrl+V via Portal)."
         }
         "portal_auth_row" => "GNOME RemoteDesktop Permission",
         "portal_auth_btn" => "Authorize",
@@ -243,12 +249,22 @@ fn tr_ru(key: &'static str) -> &'static str {
         "dur_10m" => "10 минут",
         "group_autopaste" => "Умная автовставка (Wayland)",
         "auto_paste_row" => "Автоматически вставлять текст",
-        "auto_paste_desc" => {
-            "Копирует текст в буфер и эмулирует вставку через портал GNOME RemoteDesktop (без расширений)."
+        "auto_paste_desc" => "Копирует текст в буфер и вставляет его в активное окно.",
+        "paste_backend_row" => "Способ буфера и вставки",
+        "paste_backend_auto" => "Авто",
+        "paste_backend_portal" => "Портал",
+        "paste_backend_checking" => "Проверка GNOME Shell Helper…",
+        "paste_backend_helper_ok" => "GNOME Helper активен — без индикатора Remote Desktop",
+        "paste_backend_helper_missing" => {
+            "GNOME Helper не включён — используется RemoteDesktop-портал"
         }
+        "paste_backend_portal_forced" => {
+            "Всегда использует порталы GNOME RemoteDesktop и Clipboard"
+        }
+        "paste_shortcut_auto" => "Авто",
         "paste_shortcut_row" => "Комбинация вставки",
         "paste_shortcut_desc" => {
-            "Ctrl+V для редакторов и браузера, Shift+Insert или Ctrl+Shift+V — для терминалов."
+            "Авто с GNOME Helper само шлёт Ctrl+Shift+V в терминалы и Ctrl+V в остальные окна (через портал — Ctrl+V)."
         }
         "portal_auth_row" => "Доступ GNOME RemoteDesktop",
         "portal_auth_btn" => "Авторизовать",
@@ -371,12 +387,22 @@ fn tr_uk(key: &'static str) -> &'static str {
         "dur_10m" => "10 хвилин",
         "group_autopaste" => "Розумна автовставка (Wayland)",
         "auto_paste_row" => "Автоматично вставляти текст",
-        "auto_paste_desc" => {
-            "Копіює текст у буфер і емулює вставлення через портал GNOME RemoteDesktop (без розширень)."
+        "auto_paste_desc" => "Копіює текст у буфер і вставляє його в активне вікно.",
+        "paste_backend_row" => "Спосіб буфера та вставлення",
+        "paste_backend_auto" => "Авто",
+        "paste_backend_portal" => "Портал",
+        "paste_backend_checking" => "Перевірка GNOME Shell Helper…",
+        "paste_backend_helper_ok" => "GNOME Helper активний — без індикатора Remote Desktop",
+        "paste_backend_helper_missing" => {
+            "GNOME Helper не ввімкнено — використовується RemoteDesktop-портал"
         }
+        "paste_backend_portal_forced" => {
+            "Завжди використовує портали GNOME RemoteDesktop і Clipboard"
+        }
+        "paste_shortcut_auto" => "Авто",
         "paste_shortcut_row" => "Комбінація вставлення",
         "paste_shortcut_desc" => {
-            "Ctrl+V для редакторів і браузера, Shift+Insert або Ctrl+Shift+V — для терміналів."
+            "Авто з GNOME Helper саме надсилає Ctrl+Shift+V у термінали й Ctrl+V в інші вікна (через портал — Ctrl+V)."
         }
         "portal_auth_row" => "Доступ GNOME RemoteDesktop",
         "portal_auth_btn" => "Авторизувати",

@@ -455,10 +455,17 @@ impl AppController {
                     if c.syncing_switch.get() {
                         return;
                     }
+                    let active = sw.is_active();
                     {
                         let mut cfg = c.config.borrow_mut();
-                        cfg.auto_paste = sw.is_active();
+                        cfg.auto_paste = active;
                         let _ = cfg.save();
+                    }
+                    if !active {
+                        let paster = c.paster.clone();
+                        glib::spawn_future_local(async move {
+                            paster.close_session().await;
+                        });
                     }
                     c.refresh_ui();
                 });
@@ -690,7 +697,16 @@ impl AppController {
 
         let c = self.clone();
         glib::spawn_future_local(async move {
-            let (model, language, prompt, temperature, auto_paste, paste_shortcut, restore_token) = {
+            let (
+                model,
+                language,
+                prompt,
+                temperature,
+                auto_paste,
+                paste_backend,
+                paste_shortcut,
+                restore_token,
+            ) = {
                 let cfg = c.config.borrow();
                 (
                     cfg.model,
@@ -698,6 +714,7 @@ impl AppController {
                     groq::compose_whisper_prompt(&cfg.style_prompt, &cfg.custom_vocabulary),
                     cfg.temperature,
                     cfg.auto_paste,
+                    cfg.paste_backend,
                     cfg.paste_shortcut,
                     cfg.portal_restore_token.clone(),
                 )
@@ -735,7 +752,7 @@ impl AppController {
                         }
                         match c
                             .paster
-                            .paste_text(&text, paste_shortcut, &restore_token)
+                            .paste_text_smart(&text, paste_shortcut, paste_backend, &restore_token)
                             .await
                         {
                             Ok(new_token) => {
@@ -757,7 +774,11 @@ impl AppController {
                     } else if c.widgets.window.is_active() {
                         paste::copy_to_clipboard(&text);
                     } else {
-                        match c.paster.copy_text(&text, &restore_token).await {
+                        match c
+                            .paster
+                            .copy_text_smart(&text, paste_backend, &restore_token)
+                            .await
+                        {
                             Ok(new_token) => {
                                 if let Some(tok) = new_token.filter(|t| !t.is_empty()) {
                                     let mut cfg = c.config.borrow_mut();

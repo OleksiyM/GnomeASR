@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GnomeASR — Instant RAM-Only Voice Dictation for GNOME Wayland</title>
-  <meta name="description" content="Zero-extension Rust + GTK4 voice dictation for GNOME Wayland powered by Groq Whisper. 100% RAM audio pipeline, focus-free Wayland portal clipboard & auto-paste, and Neon Wave HUD.">
+  <meta name="description" content="Native Rust + GTK4 voice dictation for GNOME Wayland powered by Groq Whisper. 100% RAM audio pipeline, optional GNOME Shell Helper or Wayland portal auto-paste, and Neon Wave HUD.">
   <meta name="author" content="Alex & Eva">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://oleksiym.github.io/GnomeASR/">
   <meta property="og:title" content="GnomeASR — Instant Voice Dictation for GNOME Wayland">
-  <meta property="og:description" content="Zero temporary files on disk. Zero GNOME Shell extensions. Fast Groq Whisper transcription with native Wayland portal clipboard & auto-paste.">
+  <meta property="og:description" content="Zero temporary files on disk. Fast Groq Whisper transcription with optional silent GNOME Shell Helper or native Wayland portal clipboard & auto-paste.">
   <meta property="og:image" content="https://oleksiym.github.io/GnomeASR/assets/icon.svg">
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="stylesheet" href="style.css">
@@ -38,7 +38,7 @@
         <p class="eyebrow">Rust · GTK4 · Libadwaita · GNOME Wayland</p>
         <h1>Speak once.<br><span class="gradient-text">Paste anywhere.</span></h1>
         <p class="lead">
-          Native, zero-extension voice dictation built from the ground up for GNOME on Wayland.
+          Native voice dictation built from the ground up for GNOME on Wayland.
           Streams 16&nbsp;kHz audio strictly in RAM, transcribes in a heartbeat with Groq Whisper,
           and delivers text straight to your active window or clipboard — even when the HUD stays hidden.
         </p>
@@ -50,8 +50,8 @@
 
         <ul class="hero-specs" aria-label="Highlights">
           <li>RAM-only audio</li>
-          <li>No Shell extensions</li>
           <li>Native Wayland</li>
+          <li>Terminal-aware paste</li>
           <li>Multilingual</li>
         </ul>
       </div>
@@ -129,21 +129,21 @@
         </article>
 
         <article class="card">
-          <div class="card-tag">Wayland Portals</div>
-          <h3>Focus-Free Portal Clipboard</h3>
-          <p>Writes directly through <code>org.freedesktop.portal.Clipboard</code> (and <code>gdk::Clipboard</code> when focused). Even with <em>Show HUD</em> turned off, your transcript reliably lands in the clipboard.</p>
+          <div class="card-tag">Wayland Native</div>
+          <h3>Silent GNOME Helper + Portal Fallback</h3>
+          <p>Optional GNOME Shell Helper delivers focus-free clipboard and silent paste with zero Remote Desktop indicator — and falls back seamlessly to <code>org.freedesktop.portal.Clipboard</code> &amp; <code>RemoteDesktop</code> out of the box.</p>
         </article>
 
         <article class="card">
-          <div class="card-tag">Zero Extensions</div>
-          <h3>Layout-Independent Global Shortcut</h3>
+          <div class="card-tag">Global Shortcut</div>
+          <h3>Layout-Independent Shortcut</h3>
           <p>Registers a native GNOME <code>custom-keybindings</code> slot using hardware keycodes — so <kbd>Super</kbd> + <kbd>Z</kbd> triggers identically on EN, RU, and UA keyboard layouts.</p>
         </article>
 
         <article class="card">
           <div class="card-tag">Auto-Paste</div>
-          <h3>Configurable Paste Shortcut</h3>
-          <p>Choose <kbd>Ctrl</kbd>+<kbd>V</kbd>, <kbd>Shift</kbd>+<kbd>Insert</kbd>, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> in Settings. Emitted as physical keycodes via <code>RemoteDesktop</code> so pasting works on any keyboard layout — authorized once via <code>restore_token</code>.</p>
+          <h3>Terminal-Aware Auto-Paste</h3>
+          <p><code>Auto</code> mode detects terminals (Ptyxis, kitty, alacritty, ghostty, GNOME Terminal) for <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>, uses <kbd>Ctrl</kbd>+<kbd>V</kbd> elsewhere, and even pastes cleanly on non-Latin (RU/UA) layouts.</p>
         </article>
 
         <article class="card">
@@ -178,8 +178,8 @@
         </div>
         <div class="flow-step">
           <span class="step-num">04</span>
-          <h4>Portal Clipboard &amp; Paste</h4>
-          <p>Serves data via <code>org.freedesktop.portal.Clipboard</code> and emits your paste chord via <code>RemoteDesktop</code> without stealing focus.</p>
+          <h4>Helper or Wayland Portal</h4>
+          <p>Delivers text silently via the optional GNOME Shell Helper (no Remote Desktop icon) or falls back cleanly to <code>Clipboard</code> &amp; <code>RemoteDesktop</code> portals.</p>
         </div>
       </div>
     </section>

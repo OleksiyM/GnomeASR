@@ -5,6 +5,7 @@ asr_uninstall() (
     set -euo pipefail
     fail() { printf 'Uninstall failed: %s\n' "$*" >&2; exit 1; }
     app_id=io.github.OleksiyM.GnomeASR
+    uuid=gnome-asr@oleksiym.github.io
     app_dir=${GNOME_ASR_APP_DIR:-"$HOME/Applications/GnomeASR"}
     data_dir=${XDG_DATA_HOME:-"$HOME/.local/share"}
     config_dir=${XDG_CONFIG_HOME:-"$HOME/.config"}
@@ -52,12 +53,16 @@ print("@as []" if not items else repr(items))
     fi
 
     printf '🗑️  Removing application files and desktop integration…\n'
+    if command -v gnome-extensions >/dev/null; then
+        gnome-extensions disable "$uuid" 2>/dev/null || true
+    fi
     rm -f -- "$data_dir/applications/$app_id.desktop" \
         "$config_dir/autostart/$app_id.desktop" \
         "$data_dir/icons/hicolor/scalable/apps/$app_id.svg" \
         "$app_dir/gnome-asr" "$app_dir/uninstall.sh" \
         "$app_dir/README.md" "$app_dir/LICENSE" "$app_dir/CHANGELOG.md"
-    rm -rf -- "$app_dir/data" "$app_dir/assets" 2>/dev/null || true
+    rm -rf -- "$app_dir/data" "$app_dir/assets" "$app_dir/extension" \
+        "$data_dir/gnome-shell/extensions/$uuid" 2>/dev/null || true
     rmdir -- "$app_dir" 2>/dev/null || true
 
     if [[ $purge == yes ]]; then

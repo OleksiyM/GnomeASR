@@ -1,0 +1,8 @@
+{
+  "uuid": "gnome-asr@oleksiym.github.io",
+  "name": "GnomeASR Helper",
+  "description": "Optional companion helper for GnomeASR: focus-free clipboard, silent Wayland auto-paste without the Remote Desktop indicator, and automatic terminal paste detection.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/OleksiyM/GnomeASR",
+  "version-name": "1.1.0"
+}

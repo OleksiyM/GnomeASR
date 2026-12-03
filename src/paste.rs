@@ -1,4 +1,4 @@
-use crate::config::PasteShortcut;
+use crate::config::{PasteBackend, PasteShortcut};
 use gio::prelude::*;
 use gtk::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -7,6 +7,10 @@ use std::io::Write;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+const HELPER_BUS: &str = "org.gnome.Shell";
+const HELPER_PATH: &str = "/io/github/OleksiyM/GnomeASR/Helper";
+const HELPER_IFACE: &str = "io.github.OleksiyM.GnomeASR.Helper";
 
 const PORTAL_BUS: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -31,6 +35,76 @@ fn debug_enabled() -> bool {
     *ENABLED.get_or_init(|| {
         std::env::var_os("GNOME_ASR_DEBUG").is_some_and(|v| !v.is_empty() && v != "0")
     })
+}
+
+/// Probes the optional GNOME Shell helper extension over D-Bus without auto-starting.
+pub async fn helper_version() -> Option<String> {
+    let conn = gio::bus_get_future(gio::BusType::Session).await.ok()?;
+    let reply = conn
+        .call_future(
+            Some(HELPER_BUS),
+            HELPER_PATH,
+            HELPER_IFACE,
+            "Ping",
+            None,
+            Some(glib::VariantTy::new("(s)").expect("valid string tuple")),
+            gio::DBusCallFlags::NO_AUTO_START,
+            1_500,
+        )
+        .await
+        .ok()?;
+    reply.child_value(0).get::<String>()
+}
+
+async fn copy_via_helper(text: &str) -> Result<(), String> {
+    let conn = gio::bus_get_future(gio::BusType::Session)
+        .await
+        .map_err(|e| format!("D-Bus session error: {e}"))?;
+    let reply = conn
+        .call_future(
+            Some(HELPER_BUS),
+            HELPER_PATH,
+            HELPER_IFACE,
+            "Copy",
+            Some(&glib::Variant::tuple_from_iter([text.to_variant()])),
+            Some(glib::VariantTy::new("(b)").expect("valid bool tuple")),
+            gio::DBusCallFlags::NO_AUTO_START,
+            1_500,
+        )
+        .await
+        .map_err(|e| format!("GNOME Helper Copy failed: {e}"))?;
+    if reply.child_value(0).get::<bool>().unwrap_or(false) {
+        Ok(())
+    } else {
+        Err("GNOME Helper Copy returned false".to_string())
+    }
+}
+
+async fn paste_via_helper(text: &str, shortcut: PasteShortcut) -> Result<(), String> {
+    let conn = gio::bus_get_future(gio::BusType::Session)
+        .await
+        .map_err(|e| format!("D-Bus session error: {e}"))?;
+    let reply = conn
+        .call_future(
+            Some(HELPER_BUS),
+            HELPER_PATH,
+            HELPER_IFACE,
+            "Paste",
+            Some(&glib::Variant::tuple_from_iter([
+                text.to_variant(),
+                shortcut.as_helper_mode().to_variant(),
+            ])),
+            Some(glib::VariantTy::new("(b)").expect("valid bool tuple")),
+            gio::DBusCallFlags::NO_AUTO_START,
+            1_500,
+        )
+        .await
+        .map_err(|e| format!("GNOME Helper Paste failed: {e}"))?;
+    if reply.child_value(0).get::<bool>().unwrap_or(false) {
+        Ok(())
+    } else {
+        Err("GNOME Helper Paste returned false".to_string())
+    }
 }
 
 /// Plain in-process clipboard copy (the app itself owns the selection).
@@ -103,7 +177,7 @@ impl PortalPaster {
         self.create_session("").await
     }
 
-    async fn close_session(&self) {
+    pub async fn close_session(&self) {
         let handle = self.session_handle.borrow().clone();
         self.invalidate();
         let Some(handle) = handle else { return };
@@ -315,6 +389,60 @@ impl PortalPaster {
         .map_err(|e| format!("SetSelection failed: {e}"))
     }
 
+    /// Smart background clipboard copy: uses the GNOME Shell helper when enabled
+    /// (zero Remote Desktop indicator), falling back to the Wayland Clipboard portal.
+    pub async fn copy_text_smart(
+        &self,
+        text: &str,
+        backend: PasteBackend,
+        restore_token: &str,
+    ) -> Result<Option<String>, String> {
+        if backend == PasteBackend::Auto {
+            match copy_via_helper(text).await {
+                Ok(()) => {
+                    self.close_session().await;
+                    if debug_enabled() {
+                        eprintln!("[GnomeASR] Copied via GNOME Helper ({} bytes)", text.len());
+                    }
+                    return Ok(None);
+                }
+                Err(err) if debug_enabled() => {
+                    eprintln!("[GnomeASR] GNOME Helper copy unavailable, using portal: {err}");
+                }
+                Err(_) => {}
+            }
+        }
+        self.copy_text(text, restore_token).await
+    }
+
+    /// Smart clipboard copy + paste shortcut: uses the GNOME Shell helper when enabled
+    /// (zero Remote Desktop indicator + automatic terminal detection), falling back to
+    /// the RemoteDesktop portal.
+    pub async fn paste_text_smart(
+        &self,
+        text: &str,
+        shortcut: PasteShortcut,
+        backend: PasteBackend,
+        restore_token: &str,
+    ) -> Result<Option<String>, String> {
+        if backend == PasteBackend::Auto {
+            match paste_via_helper(text, shortcut).await {
+                Ok(()) => {
+                    self.close_session().await;
+                    if debug_enabled() {
+                        eprintln!("[GnomeASR] Pasted via GNOME Helper ({shortcut:?})");
+                    }
+                    return Ok(None);
+                }
+                Err(err) if debug_enabled() => {
+                    eprintln!("[GnomeASR] GNOME Helper paste unavailable, using portal: {err}");
+                }
+                Err(_) => {}
+            }
+        }
+        self.paste_text(text, shortcut, restore_token).await
+    }
+
     /// Puts `text` on the clipboard through the portal session without sending a paste keystroke.
     /// Used when copying from a background/unfocused window on Wayland.
     pub async fn copy_text(
@@ -436,7 +564,7 @@ impl PortalPaster {
 
 pub fn keycodes_for_shortcut(shortcut: PasteShortcut) -> Vec<i32> {
     match shortcut {
-        PasteShortcut::CtrlV => vec![KEY_LEFTCTRL, KEY_V],
+        PasteShortcut::Auto | PasteShortcut::CtrlV => vec![KEY_LEFTCTRL, KEY_V],
         PasteShortcut::ShiftInsert => vec![KEY_LEFTSHIFT, KEY_INSERT],
         PasteShortcut::CtrlShiftV => vec![KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_V],
     }
@@ -694,6 +822,7 @@ mod tests {
 
     #[test]
     fn paste_shortcut_maps_to_expected_evdev_keycodes() {
+        assert_eq!(keycodes_for_shortcut(PasteShortcut::Auto), vec![29, 47]);
         assert_eq!(keycodes_for_shortcut(PasteShortcut::CtrlV), vec![29, 47]);
         assert_eq!(
             keycodes_for_shortcut(PasteShortcut::ShiftInsert),

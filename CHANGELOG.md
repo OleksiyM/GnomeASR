@@ -2,6 +2,20 @@
 
 All notable changes to **GnomeASR** will be documented in this file.
 
+## [1.1.0] — 2026-12-03
+
+### Added
+- **Optional GNOME Shell Helper (`gnome-asr@oleksiym.github.io`)**:
+  - Focus-free clipboard (`St.Clipboard`) and silent `Clutter` virtual keyboard auto-paste without triggering GNOME's orange Remote Desktop indicator.
+  - **Terminal-aware `Auto` paste shortcut**: automatically sends `Ctrl+Shift+V` in terminals (Ptyxis, GNOME Terminal, Console, kitty, alacritty, ghostty, wezterm, foot, konsole, etc.) and `Ctrl+V` elsewhere.
+  - **Layout-independent pasting on non-Latin layouts**: silently toggles to a Latin input source for ~70 ms when pasting chords containing `V` on Russian, Ukrainian, and other non-Latin layouts, then restores the previous layout automatically.
+- **Hybrid Clipboard & Paste Method setting**: choose between `Auto` (GNOME Helper → RemoteDesktop Portal fallback, with live status check in Settings) and `Portal only`.
+
+### Fixed & Changed
+- Immediately close active `RemoteDesktop` sessions when Auto-paste is turned off (or when switching to the active GNOME Helper) so the Remote Desktop indicator disappears right away.
+- Package and manage the optional helper extension cleanly in `scripts/build-package.sh`, `install.sh`, and `uninstall.sh`.
+- Streamlined GitHub Actions CI (`build.yml` with Cargo caching and leaner Fedora 44 container setup).
+
 ## [1.0.0] — 2026-12-03
 
 ### Added

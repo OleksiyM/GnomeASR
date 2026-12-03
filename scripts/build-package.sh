@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the release archive: dist/gnome-asr-<version>-<arch>.tar.gz
 # Contents (single top-level directory):
-#   gnome-asr, uninstall.sh, data/, assets/, README.md, LICENSE, CHANGELOG.md
+#   gnome-asr, uninstall.sh, data/, assets/, extension/, README.md, LICENSE, CHANGELOG.md
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,11 +19,12 @@ stage="dist/${package}"
 cargo build --release --locked
 
 rm -rf -- "$stage" "dist/${package}.tar.gz"
-install -d "$stage/data" "$stage/assets"
+install -d "$stage/data" "$stage/assets" "$stage/extension"
 install -m 0755 target/release/gnome-asr "$stage/gnome-asr"
 install -m 0755 uninstall.sh "$stage/uninstall.sh"
 install -m 0644 data/*.desktop.in "$stage/data/"
 install -m 0644 assets/*.svg "$stage/assets/"
+install -m 0644 extension/metadata.json extension/extension.js "$stage/extension/"
 for doc in README.md LICENSE CHANGELOG.md; do
     [[ -f "$doc" ]] && install -m 0644 "$doc" "$stage/$doc"
 done
