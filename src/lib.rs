@@ -1,0 +1,11 @@
+pub mod about;
+pub mod audio;
+pub mod config;
+pub mod groq;
+pub mod i18n;
+pub mod paste;
+pub mod settings;
+pub mod shortcuts;
+pub mod tray;
+pub mod ui;
+pub mod update;
