@@ -37,24 +37,25 @@ impl Provider {
 #[serde(rename_all = "snake_case")]
 pub enum GeminiModel {
     #[default]
-    Gemini35Transcribe,
+    #[serde(alias = "gemini35_transcribe", alias = "gemini_35_transcribe")]
+    GeminiTranscribe1,
 }
 
 impl GeminiModel {
     pub fn as_api_str(self) -> &'static str {
         match self {
-            Self::Gemini35Transcribe => "gemini-3.5-transcribe",
+            Self::GeminiTranscribe1 => "gemini-transcribe-1",
         }
     }
 
     pub fn display_name(self) -> &'static str {
         match self {
-            Self::Gemini35Transcribe => "Gemini 3.5 Transcribe",
+            Self::GeminiTranscribe1 => "Gemini Transcribe 1",
         }
     }
 
     pub fn all() -> &'static [Self] {
-        &[Self::Gemini35Transcribe]
+        &[Self::GeminiTranscribe1]
     }
 }
 
@@ -104,10 +105,8 @@ impl TranscriptionTarget {
         match self {
             Self::Groq(WhisperModel::WhisperLargeV3Turbo) => "Whisper Turbo",
             Self::Groq(WhisperModel::WhisperLargeV3) => "Whisper Large V3",
-            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Smart) => "Gemini Smart",
-            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Verbatim) => {
-                "Gemini Verbatim"
-            }
+            Self::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Smart) => "Gemini Smart",
+            Self::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Verbatim) => "Gemini Verbatim",
         }
     }
 
@@ -115,11 +114,11 @@ impl TranscriptionTarget {
         match self {
             Self::Groq(WhisperModel::WhisperLargeV3Turbo) => "Whisper Large V3 Turbo",
             Self::Groq(WhisperModel::WhisperLargeV3) => "Whisper Large V3",
-            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Smart) => {
-                "Gemini 3.5 Transcribe (Smart)"
+            Self::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Smart) => {
+                "Gemini Transcribe 1 (Smart)"
             }
-            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Verbatim) => {
-                "Gemini 3.5 Transcribe (Verbatim)"
+            Self::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Verbatim) => {
+                "Gemini Transcribe 1 (Verbatim)"
             }
         }
     }
@@ -128,8 +127,8 @@ impl TranscriptionTarget {
         &[
             Self::Groq(WhisperModel::WhisperLargeV3Turbo),
             Self::Groq(WhisperModel::WhisperLargeV3),
-            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Smart),
-            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Verbatim),
+            Self::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Smart),
+            Self::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Verbatim),
         ]
     }
 
@@ -640,7 +639,7 @@ mod tests {
         let original = Config {
             provider: Provider::Gemini,
             model: WhisperModel::WhisperLargeV3,
-            gemini_model: GeminiModel::Gemini35Transcribe,
+            gemini_model: GeminiModel::GeminiTranscribe1,
             gemini_mode: GeminiMode::Verbatim,
             language: DictationLanguage::Uk,
             ui_language: UiLanguage::Ru,
@@ -664,7 +663,7 @@ mod tests {
         let loaded = Config::load_from_path(&path);
         assert_eq!(loaded.provider, Provider::Gemini);
         assert_eq!(loaded.model, WhisperModel::WhisperLargeV3);
-        assert_eq!(loaded.gemini_model, GeminiModel::Gemini35Transcribe);
+        assert_eq!(loaded.gemini_model, GeminiModel::GeminiTranscribe1);
         assert_eq!(loaded.gemini_mode, GeminiMode::Verbatim);
         assert_eq!(loaded.language, DictationLanguage::Uk);
         assert_eq!(loaded.ui_language, UiLanguage::Ru);
@@ -684,7 +683,7 @@ mod tests {
         fs::write(&path, "temperature = 9.0\nmax_recording_secs = 42\n").expect("write partial");
         let sanitized = Config::load_from_path(&path);
         assert_eq!(sanitized.provider, Provider::Groq);
-        assert_eq!(sanitized.gemini_model, GeminiModel::Gemini35Transcribe);
+        assert_eq!(sanitized.gemini_model, GeminiModel::GeminiTranscribe1);
         assert_eq!(sanitized.gemini_mode, GeminiMode::Smart);
         assert_eq!(sanitized.max_recording_secs, 180);
         assert_eq!(sanitized.temperature, 1.0);
@@ -699,6 +698,16 @@ mod tests {
         let migrated = Config::load_from_path(&path);
         assert_eq!(migrated.style_prompt, DEFAULT_STYLE_PROMPT);
 
+        // Legacy v1.2.0 gemini35_transcribe config value should migrate seamlessly.
+        fs::write(
+            &path,
+            "provider = \"gemini\"\ngemini_model = \"gemini35_transcribe\"\n",
+        )
+        .expect("write legacy gemini35 config");
+        let legacy_gemini = Config::load_from_path(&path);
+        assert_eq!(legacy_gemini.provider, Provider::Gemini);
+        assert_eq!(legacy_gemini.gemini_model, GeminiModel::GeminiTranscribe1);
+
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -711,14 +720,14 @@ mod tests {
         );
 
         cfg.apply_target(TranscriptionTarget::Gemini(
-            GeminiModel::Gemini35Transcribe,
+            GeminiModel::GeminiTranscribe1,
             GeminiMode::Verbatim,
         ));
         assert_eq!(cfg.provider, Provider::Gemini);
         assert_eq!(cfg.gemini_mode, GeminiMode::Verbatim);
         assert_eq!(
             cfg.active_target(),
-            TranscriptionTarget::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Verbatim)
+            TranscriptionTarget::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Verbatim)
         );
 
         cfg.apply_target(TranscriptionTarget::Groq(WhisperModel::WhisperLargeV3));
@@ -738,8 +747,8 @@ mod tests {
         assert_eq!(
             avail,
             vec![
-                TranscriptionTarget::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Smart),
-                TranscriptionTarget::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Verbatim),
+                TranscriptionTarget::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Smart),
+                TranscriptionTarget::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Verbatim),
             ]
         );
     }

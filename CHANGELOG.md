@@ -2,6 +2,12 @@
 
 All notable changes to **GnomeASR** will be documented in this file.
 
+## [1.2.1] — 2026-12-14
+
+### Changed
+- Upgraded Gemini speech-to-text model to **Gemini Transcribe 1 (`gemini-transcribe-1`)** — official drop-in successor to `gemini-3.5-transcribe` with significantly higher rate limits, lower per-minute pricing, and support for up to 93 languages.
+- Existing `config.toml` files referencing `gemini35_transcribe` migrate seamlessly to `gemini_transcribe1` via serde alias.
+
 ## [1.2.0] — 2026-12-13
 
 ### Added

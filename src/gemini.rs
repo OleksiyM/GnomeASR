@@ -272,7 +272,7 @@ mod tests {
         let body = build_request_body(&GeminiTranscriptionRequest {
             wav_bytes: &wav,
             api_key: "AIza_test",
-            model: GeminiModel::Gemini35Transcribe,
+            model: GeminiModel::GeminiTranscribe1,
             mode: GeminiMode::Smart,
             language: DictationLanguage::Uk,
             custom_vocabulary: "GnomeASR, Wayland",
@@ -280,7 +280,7 @@ mod tests {
         .expect("build request");
 
         let parsed: Value = serde_json::from_slice(&body).expect("valid json");
-        assert_eq!(parsed["model"], "gemini-3.5-transcribe");
+        assert_eq!(parsed["model"], "gemini-transcribe-1");
         assert_eq!(parsed["store"], false);
         assert_eq!(parsed["input"][0]["type"], "audio");
         assert_eq!(parsed["input"][0]["mime_type"], "audio/wav");
@@ -304,7 +304,7 @@ mod tests {
         let auto_body = build_request_body(&GeminiTranscriptionRequest {
             wav_bytes: &wav,
             api_key: "AIza_test",
-            model: GeminiModel::Gemini35Transcribe,
+            model: GeminiModel::GeminiTranscribe1,
             mode: GeminiMode::Verbatim,
             language: DictationLanguage::Auto,
             custom_vocabulary: "   ",
@@ -323,7 +323,7 @@ mod tests {
         let err = build_request_body(&GeminiTranscriptionRequest {
             wav_bytes: &huge_wav,
             api_key: "AIza_test",
-            model: GeminiModel::Gemini35Transcribe,
+            model: GeminiModel::GeminiTranscribe1,
             mode: GeminiMode::Smart,
             language: DictationLanguage::Auto,
             custom_vocabulary: "",

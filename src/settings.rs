@@ -269,7 +269,7 @@ fn show_settings_window_at(
         .build();
     group_gemini.add(&gemini_api_hint);
 
-    let gemini_model_list = StringList::new(&[GeminiModel::Gemini35Transcribe.display_name()]);
+    let gemini_model_list = StringList::new(&[GeminiModel::GeminiTranscribe1.display_name()]);
     let gemini_model_row = adw::ComboRow::builder()
         .title(tr(lang, "gemini_model_row"))
         .model(&gemini_model_list)

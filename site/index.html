@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GnomeASR — Instant RAM-Only Voice Dictation for GNOME Wayland</title>
-  <meta name="description" content="Native Rust + GTK4 voice dictation for GNOME Wayland powered by Groq Whisper & Gemini 3.5 Transcribe. 100% RAM audio pipeline, live model switching, RAM re-run, and silent GNOME Helper or Wayland portal auto-paste.">
+  <meta name="description" content="Native Rust + GTK4 voice dictation for GNOME Wayland powered by Groq Whisper & Gemini Transcribe 1. 100% RAM audio pipeline, live model switching, RAM re-run, and silent GNOME Helper or Wayland portal auto-paste.">
   <meta name="author" content="Alex & Eva">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://oleksiym.github.io/GnomeASR/">
   <meta property="og:title" content="GnomeASR — Instant Voice Dictation for GNOME Wayland">
-  <meta property="og:description" content="Zero temporary files on disk. Fast Groq Whisper & Gemini 3.5 Transcribe dictation with live HUD switching, RAM re-run, and silent GNOME Helper or Wayland portal auto-paste.">
+  <meta property="og:description" content="Zero temporary files on disk. Fast Groq Whisper & Gemini Transcribe 1 dictation with live HUD switching, RAM re-run, and silent GNOME Helper or Wayland portal auto-paste.">
   <meta property="og:image" content="https://oleksiym.github.io/GnomeASR/assets/icon.svg">
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="stylesheet" href="style.css">
@@ -39,7 +39,7 @@
         <h1>Speak once.<br><span class="gradient-text">Paste anywhere.</span></h1>
         <p class="lead">
           Native voice dictation built from the ground up for GNOME on Wayland.
-          Streams 16&nbsp;kHz audio strictly in RAM, transcribes with <strong>Groq Whisper</strong> or <strong>Gemini 3.5 Transcribe</strong> (<code>Smart</code> &amp; <code>Verbatim</code>),
+          Streams 16&nbsp;kHz audio strictly in RAM, transcribes with <strong>Groq Whisper</strong> or <strong>Gemini Transcribe 1</strong> (<code>Smart</code> &amp; <code>Verbatim</code>),
           and delivers text straight to your active window or clipboard — even when the HUD stays hidden.
         </p>
 
@@ -124,8 +124,8 @@
 
         <article class="card">
           <div class="card-tag">Dual Providers</div>
-          <h3>Groq Whisper &amp; Gemini 3.5 Transcribe</h3>
-          <p>Choose <code>whisper-large-v3-turbo</code> / <code>whisper-large-v3</code> (style prompt &amp; temperature) or <code>gemini-3.5-transcribe</code> (<code>Smart</code> &amp; <code>Verbatim</code>, <code>store: false</code>) with a shared custom vocabulary (up to 1,000 terms) and live HUD switching — even while recording.</p>
+          <h3>Groq Whisper &amp; Gemini Transcribe 1</h3>
+          <p>Choose <code>whisper-large-v3-turbo</code> / <code>whisper-large-v3</code> (style prompt &amp; temperature) or <code>gemini-transcribe-1</code> (<code>Smart</code> &amp; <code>Verbatim</code>, <code>store: false</code>) with a shared custom vocabulary (up to 1,000 terms) and live HUD switching — even while recording.</p>
         </article>
 
         <article class="card">
@@ -174,7 +174,7 @@
         <div class="flow-step">
           <span class="step-num">03</span>
           <h4>Groq or Gemini API</h4>
-          <p><code>libsoup3</code> sends in-memory WAV to Groq Whisper or Gemini 3.5 Transcribe (<code>store: false</code>) with your vocabulary and language hints over HTTPS.</p>
+          <p><code>libsoup3</code> sends in-memory WAV to Groq Whisper or Gemini Transcribe 1 (<code>store: false</code>) with your vocabulary and language hints over HTTPS.</p>
         </div>
         <div class="flow-step">
           <span class="step-num">04</span>

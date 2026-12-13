@@ -4,7 +4,7 @@
   <img src="assets/gnome-asr.svg" width="96" height="96" alt="GnomeASR Icon">
 </p>
 
-**GnomeASR** is a lightweight native **Rust + GTK4 + Libadwaita** voice dictation app for **GNOME on Wayland**, powered by **Groq Whisper** & **Gemini 3.5 Transcribe**.
+**GnomeASR** is a lightweight native **Rust + GTK4 + Libadwaita** voice dictation app for **GNOME on Wayland**, powered by **Groq Whisper** & **Gemini Transcribe 1**.
 
 Press your global shortcut anywhere on the desktop, dictate naturally in English, Russian, Ukrainian, or mixed speech, and let GnomeASR transcribe and paste directly into your active window — with **zero temporary files on disk** and **0% CPU when idle**.
 
@@ -14,9 +14,9 @@ Press your global shortcut anywhere on the desktop, dictate naturally in English
 
 - **100% RAM Audio Pipeline (Zero SSD Writes)**: Captures `16 kHz mono s16le` PCM directly into memory (`libpulse-simple.so.0` with `pw-record` fallback) and packs a 44-byte WAV header in RAM — no `ffmpeg`, no `/tmp` clutter.
 - **Fail-Safe RAM Rescue & One-Shot Re-run**: If a transcription fails, your recording stays safely in RAM with **Retry** and **Save `.wav`** rescue options. When inspecting results in the HUD, you can edit the transcript inline (with a truthful clipboard status badge) or click **Re-run** to re-transcribe the same RAM buffer with another model without changing your Settings default.
-- **Dual Providers (Groq Whisper & Gemini 3.5 Transcribe)**:
+- **Dual Providers (Groq Whisper & Gemini Transcribe 1)**:
   - **Groq Whisper**: `whisper-large-v3-turbo` (~216× real-time) and `whisper-large-v3`, temperature tuning, and an **editable Style & Punctuation Prompt** (with *Reset to default*).
-  - **Gemini 3.5 Transcribe**: `gemini-3.5-transcribe` with **`Smart`** mode (filler removal, self-corrections, natural punctuation/formatting) and **`Verbatim`** mode, sent with `store: false` for RAM-only privacy.
+  - **Gemini Transcribe 1**: `gemini-transcribe-1` with **`Smart`** mode (filler removal, self-corrections, natural punctuation/formatting) and **`Verbatim`** mode, sent with `store: false` for RAM-only privacy.
   - **Shared Custom Vocabulary & Live HUD Switcher**: One glossary works across both providers (appended to Whisper prompt and sent natively up to 1,000 terms to Gemini), plus a compact HUD footer dropdown to switch models/providers on the fly — even while recording.
 - **Native GNOME Wayland Integration**:
   - **Layout-Independent Global Shortcut (`Super + Z`)**: Registers a dedicated slot in GNOME's `custom-keybindings` (`gnome-asr --toggle`) directly from Settings using hardware keycodes so it fires identically across EN / RU / UK layouts — plus a custom key-capture dialog.

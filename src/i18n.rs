@@ -93,7 +93,7 @@ fn tr_en(key: &'static str) -> &'static str {
         "group_provider" => "Active Provider",
         "provider_row" => "Transcription Provider",
         "provider_groq_desc" => "Groq Whisper — ultra-fast open-weight speech recognition",
-        "provider_gemini_desc" => "Gemini 3.5 Transcribe — smart formatting & code-switching",
+        "provider_gemini_desc" => "Gemini Transcribe 1 — smart formatting & code-switching",
         "group_api" => "Groq API & Model",
         "api_key_row" => "Groq API Key",
         "api_key_hint" => {
@@ -251,7 +251,7 @@ fn tr_ru(key: &'static str) -> &'static str {
         "group_provider" => "Активный провайдер",
         "provider_row" => "Провайдер расшифровки",
         "provider_groq_desc" => "Groq Whisper — сверхбыстрое распознавание речи",
-        "provider_gemini_desc" => "Gemini 3.5 Transcribe — умное форматирование и микс языков",
+        "provider_gemini_desc" => "Gemini Transcribe 1 — умное форматирование и микс языков",
         "group_api" => "Groq API и модель",
         "api_key_row" => "API-ключ Groq",
         "api_key_hint" => {
@@ -413,7 +413,7 @@ fn tr_uk(key: &'static str) -> &'static str {
         "group_provider" => "Активний провайдер",
         "provider_row" => "Провайдер розшифрування",
         "provider_groq_desc" => "Groq Whisper — надшвидке розпізнавання мовлення",
-        "provider_gemini_desc" => "Gemini 3.5 Transcribe — розумне форматування та мікс мов",
+        "provider_gemini_desc" => "Gemini Transcribe 1 — розумне форматування та мікс мов",
         "group_api" => "Groq API та модель",
         "api_key_row" => "API-ключ Groq",
         "api_key_hint" => {
