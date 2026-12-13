@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # GnomeASR removal. Usage: bash uninstall.sh [--purge]
-# Settings (~/.config/gnome-asr) and API key in GNOME Keyring are kept unless --purge is given.
+# Settings (~/.config/gnome-asr) and API keys in GNOME Keyring are kept unless --purge is given.
 asr_uninstall() (
     set -euo pipefail
     fail() { printf 'Uninstall failed: %s\n' "$*" >&2; exit 1; }
@@ -17,7 +17,7 @@ asr_uninstall() (
             -h|--help)
                 printf '%s\n' 'Uninstall: bash uninstall.sh [--purge]' \
                     'Stops GnomeASR, removes desktop launchers and its GNOME custom shortcut.' \
-                    'Settings and API key are kept unless --purge is supplied.'
+                    'Settings and API keys are kept unless --purge is supplied.'
                 exit 0 ;;
             *) fail "Unknown option: $arg" ;;
         esac
@@ -66,13 +66,14 @@ print("@as []" if not items else repr(items))
     rmdir -- "$app_dir" 2>/dev/null || true
 
     if [[ $purge == yes ]]; then
-        printf '%s\n' '⚠️  Purging settings and API key.'
+        printf '%s\n' '⚠️  Purging settings and API keys.'
         rm -rf -- "$config_dir/gnome-asr" "$data_dir/gnome-asr" "$HOME/.cache/gnome-asr"
         if command -v secret-tool >/dev/null; then
             secret-tool clear application "$app_id" key groq_api_key 2>/dev/null || true
+            secret-tool clear application "$app_id" key gemini_api_key 2>/dev/null || true
         fi
     else
-        printf '%s\n' '📝 Settings and API key were kept (use --purge to remove them).'
+        printf '%s\n' '📝 Settings and API keys were kept (use --purge to remove them).'
     fi
 
     if command -v update-desktop-database >/dev/null; then

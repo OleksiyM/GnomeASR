@@ -1,8 +1,8 @@
 [package]
 name = "gnome-asr"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
-description = "Instant RAM-only voice dictation for GNOME Wayland powered by Groq Whisper"
+description = "Instant RAM-only voice dictation for GNOME Wayland powered by Groq Whisper & Gemini Transcribe"
 license = "MIT"
 repository = "https://github.com/OleksiyM/GnomeASR"
 homepage = "https://oleksiym.github.io/GnomeASR/"

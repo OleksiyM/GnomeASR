@@ -1,6 +1,7 @@
 use crate::about;
 use crate::audio::{self, AudioCapture, MIN_VALID_SAMPLES};
-use crate::config::{APP_ID, Config, SecretStore, ThemePreference};
+use crate::config::{APP_ID, ApiKeys, Config, Provider, ThemePreference, TranscriptionTarget};
+use crate::gemini::{self, GeminiTranscriptionRequest};
 use crate::groq::{self, TranscriptionRequest};
 use crate::i18n::tr;
 use crate::paste::{self, PortalPaster};
@@ -10,7 +11,8 @@ use crate::tray::{TrayCallbacks, TrayHandle, TrayIconState};
 use adw::prelude::*;
 use gtk::{
     Align, Box as GtkBox, Button, CssProvider, DrawingArea, EventControllerKey, FileDialog, Image,
-    Justification, Label, Orientation, Overlay, ScrolledWindow, Spinner, Switch, gdk, gio, glib,
+    Justification, Label, MenuButton, Orientation, Overlay, Popover, ScrolledWindow, Separator,
+    Spinner, Switch, TextView, WrapMode, gdk, gio, glib, pango,
 };
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
@@ -74,7 +76,14 @@ fn ensure_app_css() {
                     border-radius: 12px;
                     background-color: alpha(currentColor, 0.06);
                     border: 1px solid alpha(currentColor, 0.10);
-                    padding: 10px 12px;
+                }
+                .asr-transcript-card undershoot.top,
+                .asr-transcript-card undershoot.bottom {
+                    background-image: none;
+                }
+                .asr-transcript-view,
+                .asr-transcript-view text {
+                    background-color: transparent;
                 }
                 .asr-status-pill {
                     padding: 3px 10px;
@@ -113,7 +122,12 @@ enum UiStatus {
     Recording,
     Uploading,
     Transcribing,
-    Success { text: String, pasted: bool },
+    Success {
+        text: String,
+        pasted: bool,
+        edited: bool,
+        target: Option<TranscriptionTarget>,
+    },
     Failure(String),
 }
 
@@ -141,8 +155,11 @@ struct Widgets {
 
     success_box: GtkBox,
     success_badge_lbl: Label,
-    success_text_lbl: Label,
+    success_text_view: TextView,
     copy_again_btn: Button,
+    retranscribe_btn: MenuButton,
+    retranscribe_lbl: Label,
+    retranscribe_popover: Popover,
     done_btn: Button,
 
     failure_box: GtkBox,
@@ -157,12 +174,16 @@ struct Widgets {
     api_status_btn: Button,
     api_dot_lbl: Label,
     api_label: Label,
+    model_menu_btn: MenuButton,
+    model_dot_lbl: Label,
+    model_label: Label,
+    model_popover: Popover,
 }
 
 pub struct AppController {
     app: adw::Application,
     config: Rc<RefCell<Config>>,
-    api_key: Rc<RefCell<String>>,
+    api_keys: Rc<RefCell<ApiKeys>>,
     paster: Rc<PortalPaster>,
     tray: RefCell<Option<Rc<TrayHandle>>>,
     widgets: Widgets,
@@ -171,12 +192,14 @@ pub struct AppController {
     capture: RefCell<Option<AudioCapture>>,
     last_wav: RefCell<Option<Rc<Vec<u8>>>>,
     started_at: Cell<Option<Instant>>,
+    active_request_target: Cell<Option<TranscriptionTarget>>,
 
     anim_phase: Cell<f64>,
     audio_level: Cell<f32>,
     rec_timer_id: RefCell<Option<glib::SourceId>>,
     idle_reset_id: RefCell<Option<glib::SourceId>>,
     syncing_switch: Cell<bool>,
+    syncing_success_text: Cell<bool>,
 }
 
 impl AppController {
@@ -185,7 +208,7 @@ impl AppController {
 
         let config = Config::load();
         apply_theme(config.theme);
-        let api_key = SecretStore::load_api_key();
+        let api_keys = ApiKeys::load();
 
         let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("gnome-asr"));
         if !config.hotkey_binding.trim().is_empty() {
@@ -196,7 +219,7 @@ impl AppController {
         let ctrl = Rc::new(Self {
             app: app.clone(),
             config: Rc::new(RefCell::new(config)),
-            api_key: Rc::new(RefCell::new(api_key)),
+            api_keys: Rc::new(RefCell::new(api_keys)),
             paster: Rc::new(PortalPaster::new()),
             tray: RefCell::new(None),
             widgets,
@@ -204,11 +227,13 @@ impl AppController {
             capture: RefCell::new(None),
             last_wav: RefCell::new(None),
             started_at: Cell::new(None),
+            active_request_target: Cell::new(None),
             anim_phase: Cell::new(0.0),
             audio_level: Cell::new(0.0),
             rec_timer_id: RefCell::new(None),
             idle_reset_id: RefCell::new(None),
             syncing_switch: Cell::new(false),
+            syncing_success_text: Cell::new(false),
         });
 
         ctrl.wire_signals();
@@ -403,11 +428,74 @@ impl AppController {
         {
             let c = self.clone();
             self.widgets.copy_again_btn.connect_clicked(move |_| {
-                if let UiStatus::Success { ref text, .. } = *c.status.borrow() {
-                    paste::copy_to_clipboard(text);
-                    let lang = c.config.borrow().ui_language;
-                    c.widgets.copy_again_btn.set_label(tr(lang, "copied_btn"));
+                let maybe_text = {
+                    let mut st = c.status.borrow_mut();
+                    if let UiStatus::Success {
+                        ref text,
+                        ref mut edited,
+                        ..
+                    } = *st
+                    {
+                        *edited = false;
+                        Some(text.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(text) = maybe_text {
+                    paste::copy_to_clipboard(&text);
+                    c.refresh_success_controls();
                 }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.widgets
+                .success_text_view
+                .buffer()
+                .connect_changed(move |buf| {
+                    let Some(c) = weak.upgrade() else {
+                        return;
+                    };
+                    if c.syncing_success_text.get() {
+                        return;
+                    }
+                    let new_text = buf
+                        .text(&buf.start_iter(), &buf.end_iter(), false)
+                        .to_string();
+                    let changed = {
+                        let mut st = c.status.borrow_mut();
+                        if let UiStatus::Success {
+                            ref mut text,
+                            ref mut pasted,
+                            ref mut edited,
+                            target,
+                        } = *st
+                            && target.is_some()
+                        {
+                            *text = new_text;
+                            *pasted = false;
+                            *edited = true;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if changed {
+                        c.refresh_success_controls();
+                    }
+                });
+        }
+        {
+            let c = self.clone();
+            self.widgets.model_popover.connect_show(move |_| {
+                c.populate_model_popover();
+            });
+        }
+        {
+            let c = self.clone();
+            self.widgets.retranscribe_popover.connect_show(move |_| {
+                c.populate_retranscribe_popover();
             });
         }
         {
@@ -474,6 +562,7 @@ impl AppController {
             let c = self.clone();
             self.widgets.window.connect_close_request(move |win| {
                 win.set_visible(false);
+                c.clear_success_if_active();
                 c.sync_tray();
                 glib::Propagation::Stop
             });
@@ -507,6 +596,7 @@ impl AppController {
                                 w.set_visible(false);
                             }
                             if let Some(c) = ctrl_w.upgrade() {
+                                c.clear_success_if_active();
                                 c.sync_tray();
                             }
                         });
@@ -524,6 +614,7 @@ impl AppController {
                 let ctrl_held = mods.contains(gdk::ModifierType::CONTROL_MASK);
                 if keyval == gdk::Key::Escape || (ctrl_held && keyval == gdk::Key::w) {
                     c.widgets.window.set_visible(false);
+                    c.clear_success_if_active();
                     c.sync_tray();
                     return glib::Propagation::Stop;
                 }
@@ -571,10 +662,18 @@ impl AppController {
     fn start_recording(self: &Rc<Self>, from_hotkey: bool) {
         self.cancel_timers();
         *self.last_wav.borrow_mut() = None;
+        self.active_request_target.set(None);
 
-        if self.api_key.borrow().trim().is_empty() {
-            let lang = self.config.borrow().ui_language;
-            *self.status.borrow_mut() = UiStatus::Failure(tr(lang, "missing_api_key").to_string());
+        let (provider, lang) = {
+            let cfg = self.config.borrow();
+            (cfg.provider, cfg.ui_language)
+        };
+        if !self.api_keys.borrow().has_key(provider) {
+            let key_msg = match provider {
+                Provider::Groq => tr(lang, "missing_api_key_groq"),
+                Provider::Gemini => tr(lang, "missing_api_key_gemini"),
+            };
+            *self.status.borrow_mut() = UiStatus::Failure(key_msg.to_string());
             self.show_window();
             self.refresh_ui();
             return;
@@ -680,7 +779,8 @@ impl AppController {
 
         let wav = Rc::new(audio::encode_wav_mono_16khz(&samples));
         *self.last_wav.borrow_mut() = Some(wav.clone());
-        self.send_wav_to_groq(wav);
+        let target = self.config.borrow().active_target();
+        self.transcribe_wav(wav, target, false);
     }
 
     fn retry_last_wav(self: &Rc<Self>) {
@@ -688,20 +788,28 @@ impl AppController {
             return;
         };
         self.cancel_timers();
-        self.send_wav_to_groq(wav);
+        let target = self.config.borrow().active_target();
+        self.transcribe_wav(wav, target, false);
     }
 
-    fn send_wav_to_groq(self: &Rc<Self>, wav: Rc<Vec<u8>>) {
+    fn transcribe_wav(
+        self: &Rc<Self>,
+        wav: Rc<Vec<u8>>,
+        target: TranscriptionTarget,
+        is_rerun: bool,
+    ) {
+        self.cancel_timers();
+        self.active_request_target.set(Some(target));
         *self.status.borrow_mut() = UiStatus::Uploading;
         self.refresh_ui();
 
         let c = self.clone();
         glib::spawn_future_local(async move {
             let (
-                model,
                 language,
                 prompt,
                 temperature,
+                custom_vocabulary,
                 auto_paste,
                 paste_backend,
                 paste_shortcut,
@@ -709,96 +817,152 @@ impl AppController {
             ) = {
                 let cfg = c.config.borrow();
                 (
-                    cfg.model,
                     cfg.language,
                     groq::compose_whisper_prompt(&cfg.style_prompt, &cfg.custom_vocabulary),
                     cfg.temperature,
+                    cfg.custom_vocabulary.clone(),
                     cfg.auto_paste,
                     cfg.paste_backend,
                     cfg.paste_shortcut,
                     cfg.portal_restore_token.clone(),
                 )
             };
-            let api_key = c.api_key.borrow().clone();
+            let api_key = c
+                .api_keys
+                .borrow()
+                .for_provider(target.provider())
+                .to_string();
 
             *c.status.borrow_mut() = UiStatus::Transcribing;
             c.refresh_ui();
 
-            let res = groq::transcribe_wav(TranscriptionRequest {
-                wav_bytes: &wav,
-                api_key: &api_key,
-                model,
-                language,
-                prompt: &prompt,
-                temperature,
-            })
-            .await;
+            let res = match target {
+                TranscriptionTarget::Groq(model) => {
+                    groq::transcribe_wav(TranscriptionRequest {
+                        wav_bytes: &wav,
+                        api_key: &api_key,
+                        model,
+                        language,
+                        prompt: &prompt,
+                        temperature,
+                    })
+                    .await
+                }
+                TranscriptionTarget::Gemini(model, mode) => {
+                    gemini::transcribe_wav(GeminiTranscriptionRequest {
+                        wav_bytes: &wav,
+                        api_key: &api_key,
+                        model,
+                        mode,
+                        language,
+                        custom_vocabulary: &custom_vocabulary,
+                    })
+                    .await
+                }
+            };
+
+            c.active_request_target.set(None);
 
             match res {
                 Ok(text) => {
-                    *c.last_wav.borrow_mut() = None;
                     let mut pasted = false;
-                    if auto_paste {
-                        // Always hide our own window first so focus returns to the user's app;
-                        // otherwise the paste shortcut would land in GnomeASR itself.
-                        if c.widgets.window.is_visible() {
-                            // If no portal clipboard session is active yet, also seed the plain
-                            // clipboard while we still have focus as a fallback.
-                            if !c.paster.has_clipboard_session() {
-                                paste::copy_to_clipboard(&text);
-                            }
-                            c.widgets.window.set_visible(false);
-                            glib::timeout_future(Duration::from_millis(150)).await;
-                        }
-                        match c
-                            .paster
-                            .paste_text_smart(&text, paste_shortcut, paste_backend, &restore_token)
-                            .await
-                        {
-                            Ok(new_token) => {
-                                if let Some(tok) = new_token.filter(|t| !t.is_empty()) {
-                                    let mut cfg = c.config.borrow_mut();
-                                    cfg.portal_restore_token = tok;
-                                    let _ = cfg.save();
-                                }
-                                pasted = true;
-                            }
-                            Err(err) => {
-                                eprintln!("[GnomeASR] Auto-paste failed: {err}");
-                                // Surface the result so the user can copy it manually.
-                                c.show_window();
-                                glib::timeout_future(Duration::from_millis(120)).await;
-                                paste::copy_to_clipboard(&text);
-                            }
-                        }
-                    } else if c.widgets.window.is_active() {
-                        paste::copy_to_clipboard(&text);
-                    } else {
-                        match c
+                    if is_rerun {
+                        if c.widgets.window.is_active() {
+                            paste::copy_to_clipboard(&text);
+                        } else if let Ok(Some(tok)) = c
                             .paster
                             .copy_text_smart(&text, paste_backend, &restore_token)
                             .await
+                            && !tok.is_empty()
                         {
-                            Ok(new_token) => {
-                                if let Some(tok) = new_token.filter(|t| !t.is_empty()) {
-                                    let mut cfg = c.config.borrow_mut();
-                                    cfg.portal_restore_token = tok;
-                                    let _ = cfg.save();
+                            let mut cfg = c.config.borrow_mut();
+                            cfg.portal_restore_token = tok;
+                            let _ = cfg.save();
+                        }
+                        *c.status.borrow_mut() = UiStatus::Success {
+                            text,
+                            pasted: false,
+                            edited: false,
+                            target: Some(target),
+                        };
+                        c.refresh_ui();
+                    } else {
+                        if auto_paste {
+                            // Always hide our own window first so focus returns to the user's app;
+                            // otherwise the paste shortcut would land in GnomeASR itself.
+                            if c.widgets.window.is_visible() {
+                                // If no portal clipboard session is active yet, also seed the plain
+                                // clipboard while we still have focus as a fallback.
+                                if !c.paster.has_clipboard_session() {
+                                    paste::copy_to_clipboard(&text);
+                                }
+                                c.widgets.window.set_visible(false);
+                                glib::timeout_future(Duration::from_millis(150)).await;
+                            }
+                            match c
+                                .paster
+                                .paste_text_smart(
+                                    &text,
+                                    paste_shortcut,
+                                    paste_backend,
+                                    &restore_token,
+                                )
+                                .await
+                            {
+                                Ok(new_token) => {
+                                    if let Some(tok) = new_token.filter(|t| !t.is_empty()) {
+                                        let mut cfg = c.config.borrow_mut();
+                                        cfg.portal_restore_token = tok;
+                                        let _ = cfg.save();
+                                    }
+                                    pasted = true;
+                                }
+                                Err(err) => {
+                                    eprintln!("[GnomeASR] Auto-paste failed: {err}");
+                                    // Surface the result so the user can copy it manually.
+                                    c.show_window();
+                                    glib::timeout_future(Duration::from_millis(120)).await;
+                                    paste::copy_to_clipboard(&text);
                                 }
                             }
-                            Err(err) => {
-                                eprintln!("[GnomeASR] Background clipboard copy failed: {err}");
-                                c.show_window();
-                                glib::timeout_future(Duration::from_millis(120)).await;
-                                paste::copy_to_clipboard(&text);
+                        } else if c.widgets.window.is_active() {
+                            paste::copy_to_clipboard(&text);
+                        } else {
+                            match c
+                                .paster
+                                .copy_text_smart(&text, paste_backend, &restore_token)
+                                .await
+                            {
+                                Ok(new_token) => {
+                                    if let Some(tok) = new_token.filter(|t| !t.is_empty()) {
+                                        let mut cfg = c.config.borrow_mut();
+                                        cfg.portal_restore_token = tok;
+                                        let _ = cfg.save();
+                                    }
+                                }
+                                Err(err) => {
+                                    eprintln!("[GnomeASR] Background clipboard copy failed: {err}");
+                                    c.show_window();
+                                    glib::timeout_future(Duration::from_millis(120)).await;
+                                    paste::copy_to_clipboard(&text);
+                                }
                             }
                         }
-                    }
 
-                    *c.status.borrow_mut() = UiStatus::Success { text, pasted };
-                    c.refresh_ui();
-                    if pasted || !c.widgets.window.is_visible() {
-                        c.schedule_idle_reset(4);
+                        let auto_reset = pasted || !c.widgets.window.is_visible();
+                        if auto_reset {
+                            *c.last_wav.borrow_mut() = None;
+                        }
+                        *c.status.borrow_mut() = UiStatus::Success {
+                            text,
+                            pasted,
+                            edited: false,
+                            target: Some(target),
+                        };
+                        c.refresh_ui();
+                        if auto_reset {
+                            c.schedule_idle_reset(4);
+                        }
                     }
                 }
                 Err(err) => {
@@ -840,6 +1004,8 @@ impl AppController {
                         *c.status.borrow_mut() = UiStatus::Success {
                             text: format!("{}:\n{}", tr(lang, "saved_wav"), path.display()),
                             pasted: false,
+                            edited: false,
+                            target: None,
                         };
                         c.schedule_idle_reset(3);
                     }
@@ -849,9 +1015,17 @@ impl AppController {
         );
     }
 
+    fn clear_success_if_active(self: &Rc<Self>) {
+        if matches!(*self.status.borrow(), UiStatus::Success { .. }) {
+            self.reset_to_idle();
+        }
+    }
+
     fn reset_to_idle(self: &Rc<Self>) {
         self.cancel_timers();
         *self.capture.borrow_mut() = None;
+        *self.last_wav.borrow_mut() = None;
+        self.active_request_target.set(None);
         self.started_at.set(None);
         self.audio_level.set(0.0);
         *self.status.borrow_mut() = UiStatus::Idle;
@@ -925,10 +1099,229 @@ impl AppController {
         }
     }
 
+    fn populate_model_popover(self: &Rc<Self>) {
+        let lang = self.config.borrow().ui_language;
+        let active_target = self.config.borrow().active_target();
+        let available = {
+            let keys = self.api_keys.borrow();
+            TranscriptionTarget::available_for(&keys)
+        };
+
+        let box_root = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(2)
+            .margin_top(4)
+            .margin_bottom(4)
+            .margin_start(4)
+            .margin_end(4)
+            .build();
+
+        for target in available {
+            let row_box = GtkBox::builder()
+                .orientation(Orientation::Horizontal)
+                .spacing(10)
+                .build();
+            let lbl = Label::builder()
+                .label(target.display_name())
+                .hexpand(true)
+                .xalign(0.0)
+                .build();
+            let check = Image::builder()
+                .icon_name("object-select-symbolic")
+                .pixel_size(14)
+                .opacity(if target == active_target { 1.0 } else { 0.0 })
+                .build();
+            row_box.append(&lbl);
+            row_box.append(&check);
+
+            let btn = Button::builder()
+                .child(&row_box)
+                .css_classes(["flat", "asr-popover-btn"])
+                .build();
+            let c = self.clone();
+            btn.connect_clicked(move |_| {
+                {
+                    let mut cfg = c.config.borrow_mut();
+                    cfg.apply_target(target);
+                    let _ = cfg.save();
+                }
+                c.widgets.model_popover.popdown();
+                c.refresh_ui();
+            });
+            box_root.append(&btn);
+        }
+
+        box_root.append(&Separator::new(Orientation::Horizontal));
+
+        let settings_btn = Button::builder()
+            .label(tr(lang, "hud_open_settings"))
+            .css_classes(["flat", "asr-popover-btn"])
+            .build();
+        if let Some(child) = settings_btn.child().and_downcast::<Label>() {
+            child.set_xalign(0.0);
+        }
+        {
+            let c = self.clone();
+            settings_btn.connect_clicked(move |_| {
+                c.widgets.model_popover.popdown();
+                c.open_settings();
+            });
+        }
+        box_root.append(&settings_btn);
+
+        self.widgets.model_popover.set_child(Some(&box_root));
+    }
+
+    fn populate_retranscribe_popover(self: &Rc<Self>) {
+        let current_target = match *self.status.borrow() {
+            UiStatus::Success { target, .. } => target,
+            _ => None,
+        };
+        let alternatives: Vec<TranscriptionTarget> = {
+            let keys = self.api_keys.borrow();
+            TranscriptionTarget::available_for(&keys)
+                .into_iter()
+                .filter(|t| Some(*t) != current_target)
+                .collect()
+        };
+
+        let box_root = GtkBox::builder()
+            .orientation(Orientation::Vertical)
+            .spacing(2)
+            .margin_top(4)
+            .margin_bottom(4)
+            .margin_start(4)
+            .margin_end(4)
+            .build();
+
+        for target in alternatives {
+            let btn = Button::builder()
+                .label(target.display_name())
+                .css_classes(["flat", "asr-popover-btn"])
+                .build();
+            if let Some(child) = btn.child().and_downcast::<Label>() {
+                child.set_xalign(0.0);
+            }
+            let c = self.clone();
+            btn.connect_clicked(move |_| {
+                c.widgets.retranscribe_popover.popdown();
+                if let Some(wav) = c.last_wav.borrow().clone() {
+                    c.transcribe_wav(wav, target, true);
+                }
+            });
+            box_root.append(&btn);
+        }
+
+        self.widgets.retranscribe_popover.set_child(Some(&box_root));
+    }
+
+    fn refresh_success_controls(&self) {
+        let lang = self.config.borrow().ui_language;
+        let (pasted, edited, target) = match *self.status.borrow() {
+            UiStatus::Success {
+                pasted,
+                edited,
+                target,
+                ..
+            } => (pasted, edited, target),
+            _ => return,
+        };
+
+        let has_wav = self.last_wav.borrow().is_some();
+        let has_alternatives = {
+            let keys = self.api_keys.borrow();
+            TranscriptionTarget::available_for(&keys)
+                .into_iter()
+                .any(|t| Some(t) != target)
+        };
+
+        if target.is_none() {
+            self.widgets.success_text_view.set_editable(false);
+            self.widgets.success_badge_lbl.remove_css_class("warning");
+            self.widgets.success_badge_lbl.add_css_class("success");
+            self.widgets
+                .success_badge_lbl
+                .set_label(tr(lang, "saved_wav"));
+            self.widgets.copy_again_btn.set_visible(false);
+            self.widgets.retranscribe_btn.set_visible(false);
+            self.widgets.done_btn.set_label(tr(lang, "done"));
+            self.widgets.done_btn.add_css_class("suggested-action");
+            return;
+        }
+
+        self.widgets.success_text_view.set_editable(true);
+        self.widgets.copy_again_btn.set_visible(true);
+        self.widgets
+            .retranscribe_btn
+            .set_visible(has_wav && has_alternatives);
+        self.widgets
+            .retranscribe_lbl
+            .set_label(tr(lang, "retranscribe"));
+        self.widgets
+            .retranscribe_btn
+            .set_tooltip_text(Some(tr(lang, "retranscribe_tip")));
+        self.widgets.done_btn.set_label(tr(lang, "done"));
+
+        if edited {
+            self.widgets.success_badge_lbl.remove_css_class("success");
+            self.widgets.success_badge_lbl.add_css_class("warning");
+            self.widgets
+                .success_badge_lbl
+                .set_label(tr(lang, "success_edited"));
+
+            self.widgets.copy_again_btn.remove_css_class("flat");
+            self.widgets.copy_again_btn.remove_css_class("circular");
+            self.widgets.copy_again_btn.add_css_class("pill");
+            self.widgets
+                .copy_again_btn
+                .add_css_class("suggested-action");
+            self.widgets.copy_again_btn.set_label(tr(lang, "copy"));
+            self.widgets
+                .copy_again_btn
+                .set_tooltip_text(Some(tr(lang, "copy")));
+
+            self.widgets.done_btn.remove_css_class("suggested-action");
+        } else {
+            self.widgets.success_badge_lbl.remove_css_class("warning");
+            self.widgets.success_badge_lbl.add_css_class("success");
+            self.widgets.success_badge_lbl.set_label(if pasted {
+                tr(lang, "success_pasted")
+            } else {
+                tr(lang, "success_copied")
+            });
+
+            self.widgets
+                .copy_again_btn
+                .remove_css_class("suggested-action");
+            self.widgets.copy_again_btn.remove_css_class("pill");
+            self.widgets.copy_again_btn.add_css_class("flat");
+            self.widgets.copy_again_btn.add_css_class("circular");
+            self.widgets
+                .copy_again_btn
+                .set_icon_name("edit-copy-symbolic");
+            self.widgets
+                .copy_again_btn
+                .set_tooltip_text(Some(tr(lang, "copy")));
+
+            self.widgets.done_btn.add_css_class("suggested-action");
+        }
+    }
+
     fn refresh_ui(&self) {
-        let cfg = self.config.borrow();
-        let lang = cfg.ui_language;
-        let has_key = !self.api_key.borrow().trim().is_empty();
+        let (lang, active_target, auto_paste, hotkey_binding, max_recording_secs) = {
+            let cfg = self.config.borrow();
+            (
+                cfg.ui_language,
+                cfg.active_target(),
+                cfg.auto_paste,
+                cfg.hotkey_binding.clone(),
+                cfg.max_recording_secs,
+            )
+        };
+        let (has_any_key, has_active_key) = {
+            let keys = self.api_keys.borrow();
+            (keys.has_any(), keys.has_key(active_target.provider()))
+        };
         let status = self.status.borrow().clone();
 
         self.widgets.title_lbl.set_label("GnomeASR");
@@ -949,21 +1342,38 @@ impl AppController {
             .set_label(tr(lang, "auto_paste_short"));
         self.widgets
             .hotkey_pill_lbl
-            .set_label(&format_binding_display(&cfg.hotkey_binding));
+            .set_label(&format_binding_display(&hotkey_binding));
         self.widgets
             .hotkey_pill_lbl
-            .set_visible(!cfg.hotkey_binding.trim().is_empty());
+            .set_visible(!hotkey_binding.trim().is_empty());
 
         self.syncing_switch.set(true);
-        self.widgets.autopaste_switch.set_active(cfg.auto_paste);
+        self.widgets.autopaste_switch.set_active(auto_paste);
         self.syncing_switch.set(false);
 
-        if has_key {
-            self.widgets.api_dot_lbl.set_label("●");
-            self.widgets.api_dot_lbl.remove_css_class("asr-dot-warn");
-            self.widgets.api_dot_lbl.add_css_class("asr-dot-ok");
-            self.widgets.api_label.set_label(cfg.model.display_name());
+        let is_in_flight = matches!(status, UiStatus::Uploading | UiStatus::Transcribing);
+        self.widgets.model_menu_btn.set_sensitive(!is_in_flight);
+
+        if has_any_key {
+            self.widgets.api_status_btn.set_visible(false);
+            self.widgets.model_menu_btn.set_visible(true);
+            self.widgets
+                .model_menu_btn
+                .set_tooltip_text(Some(tr(lang, "hud_switch_model_tip")));
+            self.widgets.model_dot_lbl.set_label("●");
+            if has_active_key {
+                self.widgets.model_dot_lbl.remove_css_class("asr-dot-warn");
+                self.widgets.model_dot_lbl.add_css_class("asr-dot-ok");
+            } else {
+                self.widgets.model_dot_lbl.remove_css_class("asr-dot-ok");
+                self.widgets.model_dot_lbl.add_css_class("asr-dot-warn");
+            }
+            self.widgets
+                .model_label
+                .set_label(active_target.short_label());
         } else {
+            self.widgets.model_menu_btn.set_visible(false);
+            self.widgets.api_status_btn.set_visible(true);
             self.widgets.api_dot_lbl.set_label("●");
             self.widgets.api_dot_lbl.remove_css_class("asr-dot-ok");
             self.widgets.api_dot_lbl.add_css_class("asr-dot-warn");
@@ -979,6 +1389,8 @@ impl AppController {
         self.widgets.failure_box.set_visible(false);
         self.widgets.loading_spinner.stop();
 
+        let loading_target = self.active_request_target.get().unwrap_or(active_target);
+
         match status {
             UiStatus::Idle => {
                 self.widgets.idle_box.set_visible(true);
@@ -990,7 +1402,7 @@ impl AppController {
                     .get()
                     .map(|t| t.elapsed().as_secs())
                     .unwrap_or(0) as u32;
-                self.update_recording_labels(elapsed, cfg.max_recording_secs);
+                self.update_recording_labels(elapsed, max_recording_secs);
             }
             UiStatus::Uploading => {
                 self.widgets.loading_box.set_visible(true);
@@ -998,7 +1410,7 @@ impl AppController {
                 self.widgets.loading_lbl.set_label(tr(lang, "uploading"));
                 self.widgets
                     .loading_model_lbl
-                    .set_label(cfg.model.display_name());
+                    .set_label(loading_target.display_name());
             }
             UiStatus::Transcribing => {
                 self.widgets.loading_box.set_visible(true);
@@ -1006,18 +1418,18 @@ impl AppController {
                 self.widgets.loading_lbl.set_label(tr(lang, "transcribing"));
                 self.widgets
                     .loading_model_lbl
-                    .set_label(cfg.model.display_name());
+                    .set_label(loading_target.display_name());
             }
-            UiStatus::Success { text, pasted } => {
+            UiStatus::Success { text, .. } => {
                 self.widgets.success_box.set_visible(true);
-                self.widgets.success_badge_lbl.set_label(if pasted {
-                    tr(lang, "success_pasted")
-                } else {
-                    tr(lang, "success_copied")
-                });
-                self.widgets.success_text_lbl.set_label(&text);
-                self.widgets.copy_again_btn.set_label(tr(lang, "copy"));
-                self.widgets.done_btn.set_label(tr(lang, "done"));
+                let buf = self.widgets.success_text_view.buffer();
+                let current_buf = buf.text(&buf.start_iter(), &buf.end_iter(), false);
+                if current_buf.as_str() != text.as_str() {
+                    self.syncing_success_text.set(true);
+                    buf.set_text(&text);
+                    self.syncing_success_text.set(false);
+                }
+                self.refresh_success_controls();
             }
             UiStatus::Failure(err) => {
                 self.widgets.failure_box.set_visible(true);
@@ -1031,7 +1443,6 @@ impl AppController {
             }
         }
 
-        drop(cfg);
         self.widgets.backdrop_area.queue_draw();
         self.sync_tray();
     }
@@ -1063,11 +1474,11 @@ impl AppController {
         settings::show_settings_dialog(
             &self.widgets.window,
             self.config.clone(),
-            self.api_key.clone(),
+            self.api_keys.clone(),
             self.paster.clone(),
             SettingsCallbacks {
                 on_config_changed: Rc::new(move || c_changed.refresh_ui()),
-                on_api_key_changed: Rc::new(move |_| c_key.refresh_ui()),
+                on_api_key_changed: Rc::new(move || c_key.refresh_ui()),
                 on_apply_theme: Rc::new(apply_theme),
             },
         );
@@ -1247,7 +1658,7 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         .css_classes(["heading"])
         .build();
     let loading_model_lbl = Label::builder()
-        .label(config.model.display_name())
+        .label(config.active_target().display_name())
         .css_classes(["dim-label", "caption"])
         .build();
     loading_box.append(&loading_spinner);
@@ -1267,16 +1678,22 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         .css_classes(["asr-status-pill", "success"])
         .halign(Align::Center)
         .build();
-    let success_text_lbl = Label::builder()
-        .wrap(true)
-        .xalign(0.0)
-        .selectable(true)
+    let success_text_view = TextView::builder()
+        .wrap_mode(WrapMode::WordChar)
+        .editable(true)
+        .accepts_tab(false)
+        .top_margin(10)
+        .bottom_margin(10)
+        .left_margin(12)
+        .right_margin(12)
+        .css_classes(["asr-transcript-view"])
         .build();
     let success_scroll = ScrolledWindow::builder()
-        .min_content_height(90)
-        .max_content_height(120)
+        .min_content_height(110)
+        .max_content_height(150)
+        .overflow(gtk::Overflow::Hidden)
         .css_classes(["asr-transcript-card"])
-        .child(&success_text_lbl)
+        .child(&success_text_view)
         .build();
     let success_btns = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -1284,14 +1701,40 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         .halign(Align::Center)
         .build();
     let copy_again_btn = Button::builder()
-        .label(tr(lang, "copy"))
+        .icon_name("edit-copy-symbolic")
+        .css_classes(["flat", "circular"])
+        .tooltip_text(tr(lang, "copy"))
+        .build();
+    let retranscribe_popover = Popover::new();
+    let retranscribe_inner = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(6)
+        .valign(Align::Center)
+        .build();
+    let retranscribe_icon = Image::builder()
+        .icon_name("view-refresh-symbolic")
+        .pixel_size(14)
+        .build();
+    let retranscribe_lbl = Label::builder().label(tr(lang, "retranscribe")).build();
+    let retranscribe_arrow = Image::builder()
+        .icon_name("pan-down-symbolic")
+        .pixel_size(12)
+        .build();
+    retranscribe_inner.append(&retranscribe_icon);
+    retranscribe_inner.append(&retranscribe_lbl);
+    retranscribe_inner.append(&retranscribe_arrow);
+    let retranscribe_btn = MenuButton::builder()
+        .child(&retranscribe_inner)
+        .popover(&retranscribe_popover)
         .css_classes(["pill"])
+        .tooltip_text(tr(lang, "retranscribe_tip"))
         .build();
     let done_btn = Button::builder()
         .label(tr(lang, "done"))
         .css_classes(["suggested-action", "pill"])
         .build();
     success_btns.append(&copy_again_btn);
+    success_btns.append(&retranscribe_btn);
     success_btns.append(&done_btn);
     success_box.append(&success_badge_lbl);
     success_box.append(&success_scroll);
@@ -1375,10 +1818,38 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         .valign(Align::Center)
         .build();
 
+    let model_popover = Popover::new();
+    let model_dot_lbl = Label::builder().label("●").build();
+    let model_label = Label::builder()
+        .css_classes(["dim-label", "caption"])
+        .ellipsize(pango::EllipsizeMode::End)
+        .max_width_chars(22)
+        .build();
+    let model_arrow = Image::builder()
+        .icon_name("pan-down-symbolic")
+        .pixel_size(12)
+        .css_classes(["dim-label"])
+        .build();
+    let model_inner = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(5)
+        .build();
+    model_inner.append(&model_dot_lbl);
+    model_inner.append(&model_label);
+    model_inner.append(&model_arrow);
+    let model_menu_btn = MenuButton::builder()
+        .child(&model_inner)
+        .popover(&model_popover)
+        .css_classes(["flat"])
+        .valign(Align::Center)
+        .visible(false)
+        .build();
+
     footer.append(&autopaste_switch);
     footer.append(&autopaste_lbl);
     footer.append(&footer_spacer);
     footer.append(&api_status_btn);
+    footer.append(&model_menu_btn);
     root.append(&footer);
 
     let toolbar_view = adw::ToolbarView::new();
@@ -1411,8 +1882,11 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         loading_model_lbl,
         success_box,
         success_badge_lbl,
-        success_text_lbl,
+        success_text_view,
         copy_again_btn,
+        retranscribe_btn,
+        retranscribe_lbl,
+        retranscribe_popover,
         done_btn,
         failure_box,
         failure_lbl,
@@ -1425,5 +1899,9 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         api_status_btn,
         api_dot_lbl,
         api_label,
+        model_menu_btn,
+        model_dot_lbl,
+        model_label,
+        model_popover,
     }
 }

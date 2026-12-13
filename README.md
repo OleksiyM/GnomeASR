@@ -4,7 +4,7 @@
   <img src="assets/gnome-asr.svg" width="96" height="96" alt="GnomeASR Icon">
 </p>
 
-**GnomeASR** is a lightweight native **Rust + GTK4 + Libadwaita** voice dictation app for **GNOME on Wayland**, powered by the **Groq Whisper API**.
+**GnomeASR** is a lightweight native **Rust + GTK4 + Libadwaita** voice dictation app for **GNOME on Wayland**, powered by **Groq Whisper** & **Gemini 3.5 Transcribe**.
 
 Press your global shortcut anywhere on the desktop, dictate naturally in English, Russian, Ukrainian, or mixed speech, and let GnomeASR transcribe and paste directly into your active window — with **zero temporary files on disk** and **0% CPU when idle**.
 
@@ -13,8 +13,11 @@ Press your global shortcut anywhere on the desktop, dictate naturally in English
 ## Key Features
 
 - **100% RAM Audio Pipeline (Zero SSD Writes)**: Captures `16 kHz mono s16le` PCM directly into memory (`libpulse-simple.so.0` with `pw-record` fallback) and packs a 44-byte WAV header in RAM — no `ffmpeg`, no `/tmp` clutter.
-- **Fail-Safe RAM Rescue**: If Groq is unreachable or your key is missing, your recording remains safely in RAM with **Retry** and **Save `.wav`** options.
-- **Groq Whisper V3 Turbo & Large V3**: Defaults to `whisper-large-v3-turbo` (~216× real-time) with one-click switching to `whisper-large-v3`, temperature control, an **editable Style & Punctuation Prompt** (with *Reset to default*), and a **Custom Vocabulary** list.
+- **Fail-Safe RAM Rescue & One-Shot Re-run**: If a transcription fails, your recording stays safely in RAM with **Retry** and **Save `.wav`** rescue options. When inspecting results in the HUD, you can edit the transcript inline (with a truthful clipboard status badge) or click **Re-run** to re-transcribe the same RAM buffer with another model without changing your Settings default.
+- **Dual Providers (Groq Whisper & Gemini 3.5 Transcribe)**:
+  - **Groq Whisper**: `whisper-large-v3-turbo` (~216× real-time) and `whisper-large-v3`, temperature tuning, and an **editable Style & Punctuation Prompt** (with *Reset to default*).
+  - **Gemini 3.5 Transcribe**: `gemini-3.5-transcribe` with **`Smart`** mode (filler removal, self-corrections, natural punctuation/formatting) and **`Verbatim`** mode, sent with `store: false` for RAM-only privacy.
+  - **Shared Custom Vocabulary & Live HUD Switcher**: One glossary works across both providers (appended to Whisper prompt and sent natively up to 1,000 terms to Gemini), plus a compact HUD footer dropdown to switch models/providers on the fly — even while recording.
 - **Native GNOME Wayland Integration**:
   - **Layout-Independent Global Shortcut (`Super + Z`)**: Registers a dedicated slot in GNOME's `custom-keybindings` (`gnome-asr --toggle`) directly from Settings using hardware keycodes so it fires identically across EN / RU / UK layouts — plus a custom key-capture dialog.
   - **Optional GNOME Shell Helper (`gnome-asr@oleksiym.github.io`)**: Installed automatically by `install.sh` — provides focus-free clipboard (`St.Clipboard`), silent auto-paste with **no Remote Desktop indicator**, **automatic terminal detection** (`Ctrl+Shift+V` in terminals like Ptyxis, GNOME Terminal, kitty, alacritty, ghostty; `Ctrl+V` elsewhere), and layout-independent pasting even on non-Latin (RU/UA) layouts.
@@ -22,13 +25,13 @@ Press your global shortcut anywhere on the desktop, dictate naturally in English
 - **Multi-State Tray Icon (`StatusNotifierItem`)**:
   - Distinct vector badges for **Idle**, **Recording**, **Auto-Stop Warning (< 30s)**, and **Transcribing**.
   - Left-click toggles the HUD window; middle-click toggles recording.
-- **Neon Wave HUD & Custom About Dialog**: 9-bar Cairo equalizer, warm-orange 30-second countdown warning, System/Dark/Light themes, and live `EN / RU / UK` UI language switching.
+- **Neon Wave HUD & Custom About Dialog**: 9-bar Cairo equalizer, warm-orange 30-second countdown warning, editable result view with live clipboard status, System/Dark/Light themes, and live `EN / RU / UK` UI language switching.
 
 ---
 
 ## First-Run Setup
 
-1. Open **Settings** (gear icon or tray menu) and paste your free Groq API key from [console.groq.com](https://console.groq.com).
+1. Open **Settings** (gear icon or tray menu) and paste your API key from [console.groq.com](https://console.groq.com) (Groq), [aistudio.google.com](https://aistudio.google.com) (Gemini), or both.
 2. Dictate with **`Super + Z`** (or customize the shortcut in **Settings → Shortcuts**).
 3. *(Recommended)* Enable the optional **GNOME Shell Helper** (`gnome-extensions enable gnome-asr@oleksiym.github.io` after logging out/in once) for silent paste without the Remote Desktop indicator and automatic terminal detection — or authorize the GNOME **RemoteDesktop** portal once on first paste if you prefer running without extensions.
 

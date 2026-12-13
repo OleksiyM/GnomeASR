@@ -1,6 +1,6 @@
 use crate::config::{
-    APP_ID, Config, DEFAULT_STYLE_PROMPT, DictationLanguage, PasteBackend, PasteShortcut,
-    SecretStore, ThemePreference, UiLanguage, WhisperModel,
+    APP_ID, ApiKeys, Config, DEFAULT_STYLE_PROMPT, DictationLanguage, GeminiMode, GeminiModel,
+    PasteBackend, PasteShortcut, Provider, SecretStore, ThemePreference, UiLanguage, WhisperModel,
 };
 use crate::i18n::tr;
 use crate::paste::{self, PortalPaster};
@@ -28,24 +28,24 @@ thread_local! {
 #[derive(Clone)]
 pub struct SettingsCallbacks {
     pub on_config_changed: Rc<dyn Fn()>,
-    pub on_api_key_changed: Rc<dyn Fn(String)>,
+    pub on_api_key_changed: Rc<dyn Fn()>,
     pub on_apply_theme: Rc<dyn Fn(ThemePreference)>,
 }
 
 pub fn show_settings_dialog(
     parent: &adw::ApplicationWindow,
     config: Rc<RefCell<Config>>,
-    api_key: Rc<RefCell<String>>,
+    api_keys: Rc<RefCell<ApiKeys>>,
     paster: Rc<PortalPaster>,
     callbacks: SettingsCallbacks,
 ) {
-    show_settings_window_at(parent, config, api_key, paster, callbacks, None);
+    show_settings_window_at(parent, config, api_keys, paster, callbacks, None);
 }
 
 fn show_settings_window_at(
     parent: &adw::ApplicationWindow,
     config: Rc<RefCell<Config>>,
-    api_key: Rc<RefCell<String>>,
+    api_keys: Rc<RefCell<ApiKeys>>,
     paster: Rc<PortalPaster>,
     callbacks: SettingsCallbacks,
     initial_section: Option<&'static str>,
@@ -79,13 +79,60 @@ fn show_settings_window_at(
     });
 
     // -----------------------------------------------------------------------
-    // Section 1: Groq & Prompt
+    // Section 1: Providers & Prompt
     // -----------------------------------------------------------------------
-    let page_groq = adw::PreferencesPage::builder()
-        .name("groq")
+    let page_providers = adw::PreferencesPage::builder()
+        .name("providers")
         .title(tr(lang, "page_groq"))
         .icon_name("audio-input-microphone-symbolic")
         .build();
+
+    let group_provider = adw::PreferencesGroup::builder()
+        .title(glib::markup_escape_text(tr(lang, "group_provider")))
+        .build();
+
+    let provider_list = StringList::new(&[
+        Provider::Groq.display_name(),
+        Provider::Gemini.display_name(),
+    ]);
+    let initial_provider = config.borrow().provider;
+    let provider_row = adw::ComboRow::builder()
+        .title(tr(lang, "provider_row"))
+        .model(&provider_list)
+        .selected(match initial_provider {
+            Provider::Groq => 0,
+            Provider::Gemini => 1,
+        })
+        .subtitle(match initial_provider {
+            Provider::Groq => tr(lang, "provider_groq_desc"),
+            Provider::Gemini => tr(lang, "provider_gemini_desc"),
+        })
+        .use_markup(false)
+        .build();
+    {
+        let cfg_cell = config.clone();
+        let cb = callbacks.on_config_changed.clone();
+        provider_row.connect_selected_notify(move |row| {
+            let chosen = if row.selected() == 1 {
+                Provider::Gemini
+            } else {
+                Provider::Groq
+            };
+            let ui_lang = {
+                let mut cfg = cfg_cell.borrow_mut();
+                cfg.provider = chosen;
+                let _ = cfg.save();
+                cfg.ui_language
+            };
+            row.set_subtitle(match chosen {
+                Provider::Groq => tr(ui_lang, "provider_groq_desc"),
+                Provider::Gemini => tr(ui_lang, "provider_gemini_desc"),
+            });
+            cb();
+        });
+    }
+    group_provider.add(&provider_row);
+    page_providers.add(&group_provider);
 
     let group_api = adw::PreferencesGroup::builder()
         .title(glib::markup_escape_text(tr(lang, "group_api")))
@@ -93,17 +140,19 @@ fn show_settings_window_at(
 
     let api_row = adw::PasswordEntryRow::builder()
         .title(tr(lang, "api_key_row"))
-        .text(api_key.borrow().as_str())
+        .text(api_keys.borrow().groq.as_str())
         .use_markup(false)
         .build();
     {
-        let api_key_cell = api_key.clone();
+        let api_keys_cell = api_keys.clone();
         let cb = callbacks.on_api_key_changed.clone();
         api_row.connect_changed(move |row| {
             let value = row.text().to_string();
-            *api_key_cell.borrow_mut() = value.clone();
-            let _ = SecretStore::save_api_key(&value);
-            cb(value);
+            api_keys_cell
+                .borrow_mut()
+                .set_for_provider(Provider::Groq, value.clone());
+            let _ = SecretStore::save_provider_key(Provider::Groq, &value);
+            cb();
         });
     }
     group_api.add(&api_row);
@@ -186,7 +235,91 @@ fn show_settings_window_at(
         });
     }
     group_api.add(&temp_row);
-    page_groq.add(&group_api);
+    page_providers.add(&group_api);
+
+    let group_gemini = adw::PreferencesGroup::builder()
+        .title(glib::markup_escape_text(tr(lang, "group_gemini")))
+        .build();
+
+    let gemini_api_row = adw::PasswordEntryRow::builder()
+        .title(tr(lang, "gemini_api_key_row"))
+        .text(api_keys.borrow().gemini.as_str())
+        .use_markup(false)
+        .build();
+    {
+        let api_keys_cell = api_keys.clone();
+        let cb = callbacks.on_api_key_changed.clone();
+        gemini_api_row.connect_changed(move |row| {
+            let value = row.text().to_string();
+            api_keys_cell
+                .borrow_mut()
+                .set_for_provider(Provider::Gemini, value.clone());
+            let _ = SecretStore::save_provider_key(Provider::Gemini, &value);
+            cb();
+        });
+    }
+    group_gemini.add(&gemini_api_row);
+
+    let gemini_api_hint = Label::builder()
+        .label(tr(lang, "gemini_api_key_hint"))
+        .css_classes(["dim-label", "caption"])
+        .xalign(0.0)
+        .wrap(true)
+        .margin_top(6)
+        .build();
+    group_gemini.add(&gemini_api_hint);
+
+    let gemini_model_list = StringList::new(&[GeminiModel::Gemini35Transcribe.display_name()]);
+    let gemini_model_row = adw::ComboRow::builder()
+        .title(tr(lang, "gemini_model_row"))
+        .model(&gemini_model_list)
+        .selected(0)
+        .use_markup(false)
+        .build();
+    group_gemini.add(&gemini_model_row);
+
+    let gemini_mode_list = StringList::new(&[
+        tr(lang, "gemini_mode_smart"),
+        tr(lang, "gemini_mode_verbatim"),
+    ]);
+    let initial_mode = config.borrow().gemini_mode;
+    let gemini_mode_row = adw::ComboRow::builder()
+        .title(tr(lang, "gemini_mode_row"))
+        .model(&gemini_mode_list)
+        .selected(match initial_mode {
+            GeminiMode::Smart => 0,
+            GeminiMode::Verbatim => 1,
+        })
+        .subtitle(match initial_mode {
+            GeminiMode::Smart => tr(lang, "gemini_mode_smart_desc"),
+            GeminiMode::Verbatim => tr(lang, "gemini_mode_verbatim_desc"),
+        })
+        .use_markup(false)
+        .build();
+    {
+        let cfg_cell = config.clone();
+        let cb = callbacks.on_config_changed.clone();
+        gemini_mode_row.connect_selected_notify(move |row| {
+            let mode = if row.selected() == 1 {
+                GeminiMode::Verbatim
+            } else {
+                GeminiMode::Smart
+            };
+            let ui_lang = {
+                let mut cfg = cfg_cell.borrow_mut();
+                cfg.gemini_mode = mode;
+                let _ = cfg.save();
+                cfg.ui_language
+            };
+            row.set_subtitle(match mode {
+                GeminiMode::Smart => tr(ui_lang, "gemini_mode_smart_desc"),
+                GeminiMode::Verbatim => tr(ui_lang, "gemini_mode_verbatim_desc"),
+            });
+            cb();
+        });
+    }
+    group_gemini.add(&gemini_mode_row);
+    page_providers.add(&group_gemini);
 
     let group_prompt = adw::PreferencesGroup::builder()
         .title(glib::markup_escape_text(tr(lang, "group_prompt")))
@@ -323,7 +456,7 @@ fn show_settings_window_at(
             .build(),
     );
     group_prompt.add(&vocab_box);
-    page_groq.add(&group_prompt);
+    page_providers.add(&group_prompt);
 
     // -----------------------------------------------------------------------
     // Section 2: Dictation & Smart Auto-Paste
@@ -890,7 +1023,7 @@ fn show_settings_window_at(
         .build();
     {
         let cfg_cell = config.clone();
-        let api_cell = api_key.clone();
+        let api_cell = api_keys.clone();
         let paster_cell = paster.clone();
         let cbs = callbacks.clone();
         let parent_w = parent.downgrade();
@@ -989,7 +1122,7 @@ fn show_settings_window_at(
     // -----------------------------------------------------------------------
     // Two-Pane NavigationSplitView (GnomeClipNotes style)
     // -----------------------------------------------------------------------
-    let sections = [page_groq, page_dict, page_shortcuts, page_ui];
+    let sections = [page_providers, page_dict, page_shortcuts, page_ui];
     let pages = Stack::builder()
         .hhomogeneous(false)
         .vhomogeneous(false)
@@ -1098,7 +1231,7 @@ fn show_settings_window_at(
         });
     }
 
-    let start_name = initial_section.unwrap_or("groq");
+    let start_name = initial_section.unwrap_or("providers");
     pages.set_visible_child_name(start_name);
     if let Some(section) = pages.visible_child().and_downcast::<adw::PreferencesPage>() {
         content_page.set_title(&section.title());

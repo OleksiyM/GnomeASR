@@ -47,13 +47,18 @@ fn tr_en(key: &'static str) -> &'static str {
     match key {
         "ready_to_record" => "Click or press shortcut to dictate",
         "recording" => "Recording…",
-        "uploading" => "Sending to Groq…",
+        "uploading" => "Sending audio…",
         "transcribing" => "Transcribing…",
         "success_copied" => "Copied to clipboard",
         "success_pasted" => "Pasted & copied to clipboard",
+        "success_edited" => "Edited — not copied",
         "done" => "Done",
         "copy" => "Copy",
         "copied_btn" => "Copied",
+        "retranscribe" => "Re-run",
+        "retranscribe_tip" => "Re-transcribe from RAM with another model",
+        "hud_switch_model_tip" => "Switch active provider or model",
+        "hud_open_settings" => "Provider Settings…",
         "retry" => "Retry",
         "save_wav" => "Save .wav",
         "discard" => "Discard",
@@ -62,7 +67,9 @@ fn tr_en(key: &'static str) -> &'static str {
         "configure_api_key" => "Set API key",
         "mic_busy" => "Microphone unavailable",
         "too_short" => "Recording was too short",
-        "missing_api_key" => "Groq API key is not configured",
+        "missing_api_key" => "API key is not configured",
+        "missing_api_key_groq" => "Groq API key is not configured",
+        "missing_api_key_gemini" => "Gemini API key is not configured",
         "save_wav_title" => "Save Dictation Audio",
         "saved_wav" => "Audio saved to disk",
         "warning_auto_stop" => "Auto-stop in",
@@ -75,14 +82,18 @@ fn tr_en(key: &'static str) -> &'static str {
         "tray_settings" => "Settings…",
         "tray_about" => "About GnomeASR",
         "tray_quit" => "Quit",
-        "tray_tooltip_idle" => "Ready — RAM-only Groq Whisper",
+        "tray_tooltip_idle" => "Ready — RAM-only voice dictation",
         "tray_tooltip_recording" => "Recording microphone into RAM…",
         "tray_tooltip_warning" => "Auto-stop warning (< 30s left)",
-        "tray_tooltip_transcribing" => "Transcribing with Groq Whisper…",
-        "page_groq" => "Groq & Prompt",
+        "tray_tooltip_transcribing" => "Transcribing audio…",
+        "page_groq" => "Providers & Prompt",
         "page_dictation" => "Dictation",
         "page_shortcuts" => "Shortcuts",
         "page_appearance" => "Appearance",
+        "group_provider" => "Active Provider",
+        "provider_row" => "Transcription Provider",
+        "provider_groq_desc" => "Groq Whisper — ultra-fast open-weight speech recognition",
+        "provider_gemini_desc" => "Gemini 3.5 Transcribe — smart formatting & code-switching",
         "group_api" => "Groq API & Model",
         "api_key_row" => "Groq API Key",
         "api_key_hint" => {
@@ -93,15 +104,30 @@ fn tr_en(key: &'static str) -> &'static str {
         "model_v3_desc" => "Maximum accuracy",
         "temp_row" => "Temperature",
         "temp_hint" => "0.0 is most deterministic; higher values add variation.",
+        "group_gemini" => "Gemini API & Model",
+        "gemini_api_key_row" => "Gemini API Key",
+        "gemini_api_key_hint" => {
+            "Stored in GNOME Keyring (or 0600 config file fallback). Get a key at aistudio.google.com."
+        }
+        "gemini_model_row" => "Gemini Model",
+        "gemini_mode_row" => "Transcription Mode",
+        "gemini_mode_smart" => "Smart",
+        "gemini_mode_verbatim" => "Verbatim",
+        "gemini_mode_smart_desc" => {
+            "Removes filler words, applies self-corrections and natural punctuation."
+        }
+        "gemini_mode_verbatim_desc" => {
+            "Exact word-for-word transcript preserving speech as spoken."
+        }
         "group_prompt" => "Style Prompt & Vocabulary",
-        "style_prompt_title" => "Editable Style & Punctuation Prompt",
+        "style_prompt_title" => "Editable Style & Punctuation Prompt (Groq Whisper)",
         "style_prompt_hint" => {
-            "Sent to Whisper as context to guide punctuation, capitalization, and mixed-language switching."
+            "Sent to Groq Whisper as context to guide punctuation, capitalization, and mixed-language switching."
         }
         "reset_prompt" => "Reset to default",
-        "vocab_title" => "Custom Vocabulary (30–50 terms, comma-separated)",
+        "vocab_title" => "Custom Vocabulary (comma or newline separated)",
         "vocab_hint" => {
-            "Appended automatically to the prompt for accurate names, libraries, and jargon."
+            "Shared across providers: appended to Groq Whisper prompt and sent natively to Gemini Transcribe (up to 1,000 terms)."
         }
         "group_audio" => "Audio & Timing",
         "dictation_lang_row" => "Dictation Language",
@@ -162,7 +188,7 @@ fn tr_en(key: &'static str) -> &'static str {
         "theme_dark" => "Dark",
         "theme_light" => "Light",
         "about_desc" => {
-            "Instant RAM-only voice dictation for GNOME Wayland powered by Groq Whisper."
+            "Instant RAM-only voice dictation for GNOME Wayland powered by Groq Whisper & Gemini Transcribe."
         }
         "about_credits" => "Created by Alex & Eva with love and hot tea 🍵✨",
         "about_checking" => "Checking for updates…",
@@ -179,13 +205,18 @@ fn tr_ru(key: &'static str) -> &'static str {
     match key {
         "ready_to_record" => "Нажмите или используйте хоткей для диктовки",
         "recording" => "Идёт запись…",
-        "uploading" => "Отправка в Groq…",
+        "uploading" => "Отправка аудио…",
         "transcribing" => "Расшифровка…",
         "success_copied" => "Скопировано в буфер",
         "success_pasted" => "Вставлено и скопировано",
+        "success_edited" => "Изменено — не скопировано",
         "done" => "Готово",
         "copy" => "Копировать",
         "copied_btn" => "Скопировано",
+        "retranscribe" => "Перегнать",
+        "retranscribe_tip" => "Перерасшифровать из RAM другой моделью",
+        "hud_switch_model_tip" => "Сменить активный провайдер или модель",
+        "hud_open_settings" => "Настройки провайдеров…",
         "retry" => "Повторить",
         "save_wav" => "Сохранить .wav",
         "discard" => "Сбросить",
@@ -194,7 +225,9 @@ fn tr_ru(key: &'static str) -> &'static str {
         "configure_api_key" => "Укажите API-ключ",
         "mic_busy" => "Микрофон недоступен",
         "too_short" => "Запись слишком короткая",
-        "missing_api_key" => "API-ключ Groq не настроен",
+        "missing_api_key" => "API-ключ не настроен",
+        "missing_api_key_groq" => "API-ключ Groq не настроен",
+        "missing_api_key_gemini" => "API-ключ Gemini не настроен",
         "save_wav_title" => "Сохранить аудиозапись",
         "saved_wav" => "Аудио сохранено на диск",
         "warning_auto_stop" => "Автостоп через",
@@ -207,14 +240,18 @@ fn tr_ru(key: &'static str) -> &'static str {
         "tray_settings" => "Настройки…",
         "tray_about" => "О программе GnomeASR",
         "tray_quit" => "Выйти",
-        "tray_tooltip_idle" => "Готов — RAM-only Groq Whisper",
+        "tray_tooltip_idle" => "Готов — RAM-only диктовка",
         "tray_tooltip_recording" => "Запись с микрофона в RAM…",
         "tray_tooltip_warning" => "Скоро автостоп (< 30 сек)",
-        "tray_tooltip_transcribing" => "Расшифровка через Groq Whisper…",
-        "page_groq" => "Groq и промпт",
+        "tray_tooltip_transcribing" => "Расшифровка аудио…",
+        "page_groq" => "Провайдеры и промпт",
         "page_dictation" => "Диктовка",
         "page_shortcuts" => "Хоткеи",
         "page_appearance" => "Внешний вид",
+        "group_provider" => "Активный провайдер",
+        "provider_row" => "Провайдер расшифровки",
+        "provider_groq_desc" => "Groq Whisper — сверхбыстрое распознавание речи",
+        "provider_gemini_desc" => "Gemini 3.5 Transcribe — умное форматирование и микс языков",
         "group_api" => "Groq API и модель",
         "api_key_row" => "API-ключ Groq",
         "api_key_hint" => {
@@ -225,15 +262,28 @@ fn tr_ru(key: &'static str) -> &'static str {
         "model_v3_desc" => "Максимум точности",
         "temp_row" => "Температура",
         "temp_hint" => "0.0 — максимальная точность; выше — больше вариативности.",
+        "group_gemini" => "Gemini API и модель",
+        "gemini_api_key_row" => "API-ключ Gemini",
+        "gemini_api_key_hint" => {
+            "Хранится в GNOME Keyring (или в файле с правами 0600). Ключ можно получить на aistudio.google.com."
+        }
+        "gemini_model_row" => "Модель Gemini",
+        "gemini_mode_row" => "Режим расшифровки",
+        "gemini_mode_smart" => "Smart",
+        "gemini_mode_verbatim" => "Verbatim",
+        "gemini_mode_smart_desc" => {
+            "Убирает слова-паразиты, исправляет оговорки и сам расставляет пунктуацию."
+        }
+        "gemini_mode_verbatim_desc" => "Дословная расшифровка речи без редактирования.",
         "group_prompt" => "Стиль-промпт и словарь",
-        "style_prompt_title" => "Редактируемый стиль-промпт пунктуации",
+        "style_prompt_title" => "Редактируемый стиль-промпт пунктуации (Groq Whisper)",
         "style_prompt_hint" => {
-            "Передаётся модели как контекст для грамотной пунктуации, заглавных букв и переключения языков."
+            "Передаётся Groq Whisper как контекст для грамотной пунктуации, заглавных букв и переключения языков."
         }
         "reset_prompt" => "Сбросить на базовый",
-        "vocab_title" => "Пользовательский словарь (30–50 терминов через запятую)",
+        "vocab_title" => "Пользовательский словарь (через запятую или с новой строки)",
         "vocab_hint" => {
-            "Автоматически добавляется в промпт для точного распознавания имён, библиотек и терминов."
+            "Общий для обоих провайдеров: добавляется в промпт Groq Whisper и передаётся нативно в Gemini Transcribe (до 1 000 терминов)."
         }
         "group_audio" => "Звук и таймер",
         "dictation_lang_row" => "Язык диктовки",
@@ -300,7 +350,7 @@ fn tr_ru(key: &'static str) -> &'static str {
         "theme_dark" => "Тёмная",
         "theme_light" => "Светлая",
         "about_desc" => {
-            "Мгновенная голосовая диктовка только в RAM для GNOME Wayland на базе Groq Whisper."
+            "Мгновенная голосовая диктовка только в RAM для GNOME Wayland на базе Groq Whisper и Gemini Transcribe."
         }
         "about_credits" => "Создано Алексом и Эвой с любовью и горячим чаем 🍵✨",
         "about_checking" => "Проверка обновлений…",
@@ -317,13 +367,18 @@ fn tr_uk(key: &'static str) -> &'static str {
     match key {
         "ready_to_record" => "Натисніть або скористайтеся хоткеєм для диктування",
         "recording" => "Триває запис…",
-        "uploading" => "Надсилання в Groq…",
+        "uploading" => "Надсилання аудіо…",
         "transcribing" => "Розшифрування…",
         "success_copied" => "Скопійовано в буфер",
         "success_pasted" => "Вставлено і скопійовано",
+        "success_edited" => "Змінено — не скопійовано",
         "done" => "Готово",
         "copy" => "Копіювати",
         "copied_btn" => "Скопійовано",
+        "retranscribe" => "Перегнати",
+        "retranscribe_tip" => "Перерозшифрувати з RAM іншою моделлю",
+        "hud_switch_model_tip" => "Змінити активний провайдер або модель",
+        "hud_open_settings" => "Налаштування провайдерів…",
         "retry" => "Повторити",
         "save_wav" => "Зберегти .wav",
         "discard" => "Скинути",
@@ -332,7 +387,9 @@ fn tr_uk(key: &'static str) -> &'static str {
         "configure_api_key" => "Вкажіть API-ключ",
         "mic_busy" => "Мікрофон недоступний",
         "too_short" => "Запис занадто короткий",
-        "missing_api_key" => "API-ключ Groq не налаштований",
+        "missing_api_key" => "API-ключ не налаштований",
+        "missing_api_key_groq" => "API-ключ Groq не налаштований",
+        "missing_api_key_gemini" => "API-ключ Gemini не налаштований",
         "save_wav_title" => "Зберегти аудіозапис",
         "saved_wav" => "Аудіо збережено на диск",
         "warning_auto_stop" => "Автостоп через",
@@ -345,14 +402,18 @@ fn tr_uk(key: &'static str) -> &'static str {
         "tray_settings" => "Налаштування…",
         "tray_about" => "Про програму GnomeASR",
         "tray_quit" => "Вийти",
-        "tray_tooltip_idle" => "Готово — RAM-only Groq Whisper",
+        "tray_tooltip_idle" => "Готово — RAM-only диктування",
         "tray_tooltip_recording" => "Запис із мікрофона в RAM…",
         "tray_tooltip_warning" => "Незабаром автостоп (< 30 сек)",
-        "tray_tooltip_transcribing" => "Розшифрування через Groq Whisper…",
-        "page_groq" => "Groq і промпт",
+        "tray_tooltip_transcribing" => "Розшифрування аудіо…",
+        "page_groq" => "Провайдери і промпт",
         "page_dictation" => "Диктування",
         "page_shortcuts" => "Хоткеї",
         "page_appearance" => "Вигляд",
+        "group_provider" => "Активний провайдер",
+        "provider_row" => "Провайдер розшифрування",
+        "provider_groq_desc" => "Groq Whisper — надшвидке розпізнавання мовлення",
+        "provider_gemini_desc" => "Gemini 3.5 Transcribe — розумне форматування та мікс мов",
         "group_api" => "Groq API та модель",
         "api_key_row" => "API-ключ Groq",
         "api_key_hint" => {
@@ -363,15 +424,28 @@ fn tr_uk(key: &'static str) -> &'static str {
         "model_v3_desc" => "Максимум точності",
         "temp_row" => "Температура",
         "temp_hint" => "0.0 — найточніший режим; вище — більше варіативності.",
+        "group_gemini" => "Gemini API та модель",
+        "gemini_api_key_row" => "API-ключ Gemini",
+        "gemini_api_key_hint" => {
+            "Зберігається в GNOME Keyring (або у файлі з правами 0600). Ключ можна отримати на aistudio.google.com."
+        }
+        "gemini_model_row" => "Модель Gemini",
+        "gemini_mode_row" => "Режим розшифрування",
+        "gemini_mode_smart" => "Smart",
+        "gemini_mode_verbatim" => "Verbatim",
+        "gemini_mode_smart_desc" => {
+            "Прибирає слова-паразити, виправляє обмовки й сам розставляє пунктуацію."
+        }
+        "gemini_mode_verbatim_desc" => "Дослівне розшифрування мовлення без редагування.",
         "group_prompt" => "Стиль-промпт і словник",
-        "style_prompt_title" => "Редагований стиль-промпт пунктуації",
+        "style_prompt_title" => "Редагований стиль-промпт пунктуації (Groq Whisper)",
         "style_prompt_hint" => {
-            "Передається моделі як контекст для грамотної пунктуації, великих літер і перемикання мов."
+            "Передається Groq Whisper як контекст для грамотної пунктуації, великих літер і перемикання мов."
         }
         "reset_prompt" => "Скинути до базового",
-        "vocab_title" => "Словник користувача (30–50 термінів через кому)",
+        "vocab_title" => "Словник користувача (через кому або з нового рядка)",
         "vocab_hint" => {
-            "Автоматично додається до промпту для точного розпізнавання імен, бібліотек і термінів."
+            "Спільний для обох провайдерів: додається в промпт Groq Whisper та передається нативно в Gemini Transcribe (до 1 000 термінів)."
         }
         "group_audio" => "Звук і таймер",
         "dictation_lang_row" => "Мова диктування",
@@ -436,7 +510,7 @@ fn tr_uk(key: &'static str) -> &'static str {
         "theme_dark" => "Темна",
         "theme_light" => "Світла",
         "about_desc" => {
-            "Миттєве голосове диктування лише в RAM для GNOME Wayland на базі Groq Whisper."
+            "Миттєве голосове диктування лише в RAM для GNOME Wayland на базі Groq Whisper та Gemini Transcribe."
         }
         "about_credits" => "Створено Алексом та Евою з любов'ю та гарячим чаєм 🍵✨",
         "about_checking" => "Перевірка оновлень…",

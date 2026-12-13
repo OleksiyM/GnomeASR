@@ -1,6 +1,7 @@
 pub mod about;
 pub mod audio;
 pub mod config;
+pub mod gemini;
 pub mod groq;
 pub mod i18n;
 pub mod paste;

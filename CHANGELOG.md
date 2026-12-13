@@ -2,6 +2,24 @@
 
 All notable changes to **GnomeASR** will be documented in this file.
 
+## [1.2.0] — 2026-12-13
+
+### Added
+- **Gemini 3.5 Transcribe (`gemini-3.5-transcribe`) provider**:
+  - Native REST client built over `libsoup3` using the Gemini Interactions API (`store: false` for RAM-only privacy, inline base64 WAV, BCP-47 language hints, and native `custom_vocabulary` up to 1,000 terms).
+  - Supports both **`Smart`** mode (disfluency removal, inline self-corrections, structured punctuation/lists) and **`Verbatim`** mode.
+- **Multi-Provider Settings & Live HUD Switcher**:
+  - Separate Groq and Gemini API keys stored in GNOME Keyring (with `0600` config file fallback), active provider selector, and default Gemini transcription mode in Settings.
+  - Compact HUD footer dropdown to switch active provider/model/mode in one click — including live switching while recording is already in progress.
+- **Editable HUD Result & One-Shot RAM Re-run**:
+  - Replaced the static transcript label with an editable `TextView` and truthful clipboard status pill (`Copied to clipboard` → `Edited — not copied` with dynamic `Copy` / `Done` emphasis).
+  - Added a **`Re-run`** dropdown on the result screen to re-transcribe the RAM WAV buffer through any other configured model without changing your Settings default.
+
+### Fixed & Changed
+- Removed the inner `GtkScrolledWindow` undershoot shadow line in the transcript card and clipped scrolled content cleanly to the rounded border.
+- Updated `uninstall.sh --purge` to clear both `groq_api_key` and `gemini_api_key` from GNOME Keyring.
+- Refreshed EN / RU / UK translations, desktop metadata, documentation, and the project website (`site/`).
+
 ## [1.1.0] — 2026-12-03
 
 ### Added

@@ -14,6 +14,136 @@ pub const DEFAULT_STYLE_PROMPT: &str = "Hello! I am dictating a clear, well-stru
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum Provider {
+    #[default]
+    Groq,
+    Gemini,
+}
+
+impl Provider {
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Groq => "Groq",
+            Self::Gemini => "Gemini",
+        }
+    }
+
+    pub fn all() -> &'static [Self] {
+        &[Self::Groq, Self::Gemini]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GeminiModel {
+    #[default]
+    Gemini35Transcribe,
+}
+
+impl GeminiModel {
+    pub fn as_api_str(self) -> &'static str {
+        match self {
+            Self::Gemini35Transcribe => "gemini-3.5-transcribe",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Gemini35Transcribe => "Gemini 3.5 Transcribe",
+        }
+    }
+
+    pub fn all() -> &'static [Self] {
+        &[Self::Gemini35Transcribe]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GeminiMode {
+    #[default]
+    Smart,
+    Verbatim,
+}
+
+impl GeminiMode {
+    pub fn as_api_str(self) -> &'static str {
+        match self {
+            Self::Smart => "smart",
+            Self::Verbatim => "verbatim",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Smart => "Smart",
+            Self::Verbatim => "Verbatim",
+        }
+    }
+
+    pub fn all() -> &'static [Self] {
+        &[Self::Smart, Self::Verbatim]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranscriptionTarget {
+    Groq(WhisperModel),
+    Gemini(GeminiModel, GeminiMode),
+}
+
+impl TranscriptionTarget {
+    pub fn provider(self) -> Provider {
+        match self {
+            Self::Groq(_) => Provider::Groq,
+            Self::Gemini(_, _) => Provider::Gemini,
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Groq(WhisperModel::WhisperLargeV3Turbo) => "Whisper Turbo",
+            Self::Groq(WhisperModel::WhisperLargeV3) => "Whisper Large V3",
+            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Smart) => "Gemini Smart",
+            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Verbatim) => {
+                "Gemini Verbatim"
+            }
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Groq(WhisperModel::WhisperLargeV3Turbo) => "Whisper Large V3 Turbo",
+            Self::Groq(WhisperModel::WhisperLargeV3) => "Whisper Large V3",
+            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Smart) => {
+                "Gemini 3.5 Transcribe (Smart)"
+            }
+            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Verbatim) => {
+                "Gemini 3.5 Transcribe (Verbatim)"
+            }
+        }
+    }
+
+    pub fn all() -> &'static [Self] {
+        &[
+            Self::Groq(WhisperModel::WhisperLargeV3Turbo),
+            Self::Groq(WhisperModel::WhisperLargeV3),
+            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Smart),
+            Self::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Verbatim),
+        ]
+    }
+
+    pub fn available_for(keys: &ApiKeys) -> Vec<Self> {
+        Self::all()
+            .iter()
+            .copied()
+            .filter(|t| keys.has_key(t.provider()))
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum WhisperModel {
     #[default]
     WhisperLargeV3Turbo,
@@ -57,6 +187,15 @@ impl DictationLanguage {
             Self::En => Some("en"),
             Self::Ru => Some("ru"),
             Self::Uk => Some("uk"),
+        }
+    }
+
+    pub fn as_bcp47_str(self) -> Option<&'static str> {
+        match self {
+            Self::Auto => None,
+            Self::En => Some("en-US"),
+            Self::Ru => Some("ru-RU"),
+            Self::Uk => Some("uk-UA"),
         }
     }
 
@@ -141,7 +280,10 @@ impl PasteShortcut {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub provider: Provider,
     pub model: WhisperModel,
+    pub gemini_model: GeminiModel,
+    pub gemini_mode: GeminiMode,
     pub language: DictationLanguage,
     pub ui_language: UiLanguage,
     pub theme: ThemePreference,
@@ -160,7 +302,10 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            provider: Provider::default(),
             model: WhisperModel::default(),
+            gemini_model: GeminiModel::default(),
+            gemini_mode: GeminiMode::default(),
             language: DictationLanguage::default(),
             ui_language: UiLanguage::default(),
             theme: ThemePreference::default(),
@@ -231,6 +376,27 @@ impl Config {
         }
     }
 
+    pub fn active_target(&self) -> TranscriptionTarget {
+        match self.provider {
+            Provider::Groq => TranscriptionTarget::Groq(self.model),
+            Provider::Gemini => TranscriptionTarget::Gemini(self.gemini_model, self.gemini_mode),
+        }
+    }
+
+    pub fn apply_target(&mut self, target: TranscriptionTarget) {
+        match target {
+            TranscriptionTarget::Groq(model) => {
+                self.provider = Provider::Groq;
+                self.model = model;
+            }
+            TranscriptionTarget::Gemini(model, mode) => {
+                self.provider = Provider::Gemini;
+                self.gemini_model = model;
+                self.gemini_mode = mode;
+            }
+        }
+    }
+
     pub fn save(&self) -> Result<(), String> {
         self.save_to_path(&Self::config_path())
     }
@@ -282,41 +448,107 @@ pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApiKeys {
+    pub groq: String,
+    pub gemini: String,
+}
+
+impl ApiKeys {
+    pub fn load() -> Self {
+        Self {
+            groq: SecretStore::load_provider_key(Provider::Groq),
+            gemini: SecretStore::load_provider_key(Provider::Gemini),
+        }
+    }
+
+    pub fn for_provider(&self, provider: Provider) -> &str {
+        match provider {
+            Provider::Groq => &self.groq,
+            Provider::Gemini => &self.gemini,
+        }
+    }
+
+    pub fn has_key(&self, provider: Provider) -> bool {
+        !self.for_provider(provider).trim().is_empty()
+    }
+
+    pub fn has_any(&self) -> bool {
+        self.has_key(Provider::Groq) || self.has_key(Provider::Gemini)
+    }
+
+    pub fn set_for_provider(&mut self, provider: Provider, value: String) {
+        match provider {
+            Provider::Groq => self.groq = value,
+            Provider::Gemini => self.gemini = value,
+        }
+    }
+}
+
 pub struct SecretStore;
 
 impl SecretStore {
     const ATTR_APP: &'static str = "application";
     const ATTR_KEY: &'static str = "key";
-    const ATTR_KEY_VAL: &'static str = "groq_api_key";
+
+    fn keyring_attr_val(provider: Provider) -> &'static str {
+        match provider {
+            Provider::Groq => "groq_api_key",
+            Provider::Gemini => "gemini_api_key",
+        }
+    }
+
+    fn keyring_label(provider: Provider) -> &'static str {
+        match provider {
+            Provider::Groq => "GnomeASR Groq API Key",
+            Provider::Gemini => "GnomeASR Gemini API Key",
+        }
+    }
 
     pub fn fallback_path() -> PathBuf {
-        Config::config_dir().join("api_key")
+        Self::fallback_path_for(Provider::Groq)
+    }
+
+    pub fn fallback_path_for(provider: Provider) -> PathBuf {
+        let filename = match provider {
+            Provider::Groq => "api_key",
+            Provider::Gemini => "gemini_api_key",
+        };
+        Config::config_dir().join(filename)
     }
 
     pub fn load_api_key() -> String {
-        if let Some(secret) = Self::load_from_keyring()
+        Self::load_provider_key(Provider::Groq)
+    }
+
+    pub fn save_api_key(key: &str) -> Result<(), String> {
+        Self::save_provider_key(Provider::Groq, key)
+    }
+
+    pub fn load_provider_key(provider: Provider) -> String {
+        if let Some(secret) = Self::load_from_keyring(provider)
             && !secret.trim().is_empty()
         {
             return secret.trim().to_string();
         }
-        fs::read_to_string(Self::fallback_path())
+        fs::read_to_string(Self::fallback_path_for(provider))
             .ok()
             .map(|s| s.trim().to_string())
             .unwrap_or_default()
     }
 
-    pub fn save_api_key(key: &str) -> Result<(), String> {
+    pub fn save_provider_key(provider: Provider, key: &str) -> Result<(), String> {
         let trimmed = key.trim();
-        let fallback = Self::fallback_path();
+        let fallback = Self::fallback_path_for(provider);
         if trimmed.is_empty() {
-            let _ = Self::clear_keyring();
+            let _ = Self::clear_keyring(provider);
             if fallback.exists() {
                 let _ = fs::remove_file(&fallback);
             }
             return Ok(());
         }
 
-        if Self::store_in_keyring(trimmed) {
+        if Self::store_in_keyring(provider, trimmed) {
             if fallback.exists() {
                 let _ = fs::remove_file(&fallback);
             }
@@ -326,14 +558,14 @@ impl SecretStore {
         write_atomic_private(&fallback, trimmed.as_bytes())
     }
 
-    fn load_from_keyring() -> Option<String> {
+    fn load_from_keyring(provider: Provider) -> Option<String> {
         let output = Command::new("secret-tool")
             .args([
                 "lookup",
                 Self::ATTR_APP,
                 APP_ID,
                 Self::ATTR_KEY,
-                Self::ATTR_KEY_VAL,
+                Self::keyring_attr_val(provider),
             ])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -345,15 +577,16 @@ impl SecretStore {
         String::from_utf8(output.stdout).ok()
     }
 
-    fn store_in_keyring(secret: &str) -> bool {
+    fn store_in_keyring(provider: Provider, secret: &str) -> bool {
+        let label_arg = format!("--label={}", Self::keyring_label(provider));
         let Ok(mut child) = Command::new("secret-tool")
             .args([
                 "store",
-                "--label=GnomeASR Groq API Key",
+                &label_arg,
                 Self::ATTR_APP,
                 APP_ID,
                 Self::ATTR_KEY,
-                Self::ATTR_KEY_VAL,
+                Self::keyring_attr_val(provider),
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -369,14 +602,14 @@ impl SecretStore {
         child.wait().map(|s| s.success()).unwrap_or(false)
     }
 
-    fn clear_keyring() -> bool {
+    fn clear_keyring(provider: Provider) -> bool {
         Command::new("secret-tool")
             .args([
                 "clear",
                 Self::ATTR_APP,
                 APP_ID,
                 Self::ATTR_KEY,
-                Self::ATTR_KEY_VAL,
+                Self::keyring_attr_val(provider),
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -405,7 +638,10 @@ mod tests {
         let path = dir.join("config.toml");
 
         let original = Config {
+            provider: Provider::Gemini,
             model: WhisperModel::WhisperLargeV3,
+            gemini_model: GeminiModel::Gemini35Transcribe,
+            gemini_mode: GeminiMode::Verbatim,
             language: DictationLanguage::Uk,
             ui_language: UiLanguage::Ru,
             theme: ThemePreference::Dark,
@@ -426,7 +662,10 @@ mod tests {
         assert_eq!(mode, 0o600);
 
         let loaded = Config::load_from_path(&path);
+        assert_eq!(loaded.provider, Provider::Gemini);
         assert_eq!(loaded.model, WhisperModel::WhisperLargeV3);
+        assert_eq!(loaded.gemini_model, GeminiModel::Gemini35Transcribe);
+        assert_eq!(loaded.gemini_mode, GeminiMode::Verbatim);
         assert_eq!(loaded.language, DictationLanguage::Uk);
         assert_eq!(loaded.ui_language, UiLanguage::Ru);
         assert_eq!(loaded.theme, ThemePreference::Dark);
@@ -444,6 +683,9 @@ mod tests {
         // Partial TOML should cleanly fall back to defaults including DEFAULT_STYLE_PROMPT.
         fs::write(&path, "temperature = 9.0\nmax_recording_secs = 42\n").expect("write partial");
         let sanitized = Config::load_from_path(&path);
+        assert_eq!(sanitized.provider, Provider::Groq);
+        assert_eq!(sanitized.gemini_model, GeminiModel::Gemini35Transcribe);
+        assert_eq!(sanitized.gemini_mode, GeminiMode::Smart);
         assert_eq!(sanitized.max_recording_secs, 180);
         assert_eq!(sanitized.temperature, 1.0);
         assert_eq!(sanitized.style_prompt, DEFAULT_STYLE_PROMPT);
@@ -458,5 +700,47 @@ mod tests {
         assert_eq!(migrated.style_prompt, DEFAULT_STYLE_PROMPT);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn target_switching_and_bcp47_language_mapping_work_as_expected() {
+        let mut cfg = Config::default();
+        assert_eq!(
+            cfg.active_target(),
+            TranscriptionTarget::Groq(WhisperModel::WhisperLargeV3Turbo)
+        );
+
+        cfg.apply_target(TranscriptionTarget::Gemini(
+            GeminiModel::Gemini35Transcribe,
+            GeminiMode::Verbatim,
+        ));
+        assert_eq!(cfg.provider, Provider::Gemini);
+        assert_eq!(cfg.gemini_mode, GeminiMode::Verbatim);
+        assert_eq!(
+            cfg.active_target(),
+            TranscriptionTarget::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Verbatim)
+        );
+
+        cfg.apply_target(TranscriptionTarget::Groq(WhisperModel::WhisperLargeV3));
+        assert_eq!(cfg.provider, Provider::Groq);
+        assert_eq!(cfg.model, WhisperModel::WhisperLargeV3);
+
+        assert_eq!(DictationLanguage::Auto.as_bcp47_str(), None);
+        assert_eq!(DictationLanguage::En.as_bcp47_str(), Some("en-US"));
+        assert_eq!(DictationLanguage::Ru.as_bcp47_str(), Some("ru-RU"));
+        assert_eq!(DictationLanguage::Uk.as_bcp47_str(), Some("uk-UA"));
+
+        let keys_only_gemini = ApiKeys {
+            groq: String::new(),
+            gemini: "AIza-test".to_string(),
+        };
+        let avail = TranscriptionTarget::available_for(&keys_only_gemini);
+        assert_eq!(
+            avail,
+            vec![
+                TranscriptionTarget::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Smart),
+                TranscriptionTarget::Gemini(GeminiModel::Gemini35Transcribe, GeminiMode::Verbatim),
+            ]
+        );
     }
 }
