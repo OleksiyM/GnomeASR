@@ -81,7 +81,12 @@ fn ensure_app_css() {
                 .asr-transcript-card undershoot.bottom {
                     background-image: none;
                 }
-                .asr-transcript-view,
+                /* Keep RGB channels tied to currentColor at 0 alpha so GTK4 detects a
+                   background-color change on theme switches while unmapped and refreshes
+                   GtkTextLayout's default text color (literal `transparent` leaves it stale). */
+                .asr-transcript-view {
+                    background-color: alpha(currentColor, 0.0);
+                }
                 .asr-transcript-view text {
                     background-color: transparent;
                 }

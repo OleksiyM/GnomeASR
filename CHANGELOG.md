@@ -2,6 +2,11 @@
 
 All notable changes to **GnomeASR** will be documented in this file.
 
+## [1.2.2] — 2026-12-17
+
+### Fixed
+- Fixed dark-mode unreadable dark text inside the HUD transcript editor (`GtkTextView`) when the system switches from light to dark theme while the background instance has not yet shown the result view (use `alpha(currentColor, 0.0)` on `.asr-transcript-view` so GTK4 refreshes `GtkTextLayout` default text attributes on theme switches).
+
 ## [1.2.1] — 2026-12-14
 
 ### Changed
