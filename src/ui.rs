@@ -1,6 +1,8 @@
 use crate::about;
 use crate::audio::{self, AudioCapture, MIN_VALID_SAMPLES};
-use crate::config::{APP_ID, ApiKeys, Config, Provider, ThemePreference, TranscriptionTarget};
+use crate::config::{
+    APP_ID, ApiKeys, Config, PasteBackend, Provider, ThemePreference, TranscriptionTarget,
+};
 use crate::gemini::{self, GeminiTranscriptionRequest};
 use crate::groq::{self, TranscriptionRequest};
 use crate::i18n::tr;
@@ -121,6 +123,32 @@ fn ensure_app_css() {
     });
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RetryContext {
+    target: TranscriptionTarget,
+    is_rerun: bool,
+}
+
+fn resolve_retry_request(
+    failed: Option<RetryContext>,
+    fallback_target: TranscriptionTarget,
+) -> RetryContext {
+    failed.unwrap_or(RetryContext {
+        target: fallback_target,
+        is_rerun: false,
+    })
+}
+
+fn override_retry_target(
+    failed: Option<RetryContext>,
+    new_target: TranscriptionTarget,
+) -> Option<RetryContext> {
+    failed.map(|ctx| RetryContext {
+        target: new_target,
+        ..ctx
+    })
+}
+
 #[derive(Clone, PartialEq)]
 enum UiStatus {
     Idle,
@@ -133,7 +161,10 @@ enum UiStatus {
         edited: bool,
         target: Option<TranscriptionTarget>,
     },
-    Failure(String),
+    Failure {
+        message: String,
+        retry: Option<RetryContext>,
+    },
 }
 
 struct Widgets {
@@ -169,6 +200,7 @@ struct Widgets {
 
     failure_box: GtkBox,
     failure_lbl: Label,
+    failure_model_lbl: Label,
     retry_btn: Button,
     save_wav_btn: Button,
     discard_btn: Button,
@@ -658,7 +690,7 @@ impl AppController {
                 self.stop_recording_and_transcribe();
             }
             UiStatus::Uploading | UiStatus::Transcribing => {}
-            UiStatus::Idle | UiStatus::Success { .. } | UiStatus::Failure(_) => {
+            UiStatus::Idle | UiStatus::Success { .. } | UiStatus::Failure { .. } => {
                 self.start_recording(from_hotkey);
             }
         }
@@ -678,7 +710,10 @@ impl AppController {
                 Provider::Groq => tr(lang, "missing_api_key_groq"),
                 Provider::Gemini => tr(lang, "missing_api_key_gemini"),
             };
-            *self.status.borrow_mut() = UiStatus::Failure(key_msg.to_string());
+            *self.status.borrow_mut() = UiStatus::Failure {
+                message: key_msg.to_string(),
+                retry: None,
+            };
             self.show_window();
             self.refresh_ui();
             return;
@@ -703,8 +738,10 @@ impl AppController {
             }
             Err(err) => {
                 let lang = self.config.borrow().ui_language;
-                *self.status.borrow_mut() =
-                    UiStatus::Failure(format!("{}: {err}", tr(lang, "mic_busy")));
+                *self.status.borrow_mut() = UiStatus::Failure {
+                    message: format!("{}: {err}", tr(lang, "mic_busy")),
+                    retry: None,
+                };
                 self.show_window();
                 self.refresh_ui();
             }
@@ -767,7 +804,10 @@ impl AppController {
         let samples = match cap.stop() {
             Ok(s) => s,
             Err(err) => {
-                *self.status.borrow_mut() = UiStatus::Failure(err);
+                *self.status.borrow_mut() = UiStatus::Failure {
+                    message: err,
+                    retry: None,
+                };
                 self.show_window();
                 self.refresh_ui();
                 return;
@@ -776,7 +816,10 @@ impl AppController {
 
         if samples.len() < MIN_VALID_SAMPLES {
             let lang = self.config.borrow().ui_language;
-            *self.status.borrow_mut() = UiStatus::Failure(tr(lang, "too_short").to_string());
+            *self.status.borrow_mut() = UiStatus::Failure {
+                message: tr(lang, "too_short").to_string(),
+                retry: None,
+            };
             self.refresh_ui();
             self.schedule_idle_reset(3);
             return;
@@ -792,9 +835,48 @@ impl AppController {
         let Some(wav) = self.last_wav.borrow().clone() else {
             return;
         };
+        let failed_retry = match *self.status.borrow() {
+            UiStatus::Failure { retry, .. } => retry,
+            _ => None,
+        };
+        let fallback_target = self.config.borrow().active_target();
+        let req = resolve_retry_request(failed_retry, fallback_target);
         self.cancel_timers();
-        let target = self.config.borrow().active_target();
-        self.transcribe_wav(wav, target, false);
+        self.transcribe_wav(wav, req.target, req.is_rerun);
+    }
+
+    fn update_failure_retry_target(&self, new_target: TranscriptionTarget) {
+        let mut st = self.status.borrow_mut();
+        if let UiStatus::Failure { ref mut retry, .. } = *st {
+            *retry = override_retry_target(*retry, new_target);
+        }
+    }
+
+    async fn copy_to_clipboard_background(
+        self: &Rc<Self>,
+        text: &str,
+        paste_backend: PasteBackend,
+        restore_token: &str,
+    ) {
+        match self
+            .paster
+            .copy_text_smart(text, paste_backend, restore_token)
+            .await
+        {
+            Ok(new_token) => {
+                if let Some(tok) = new_token.filter(|t| !t.is_empty()) {
+                    let mut cfg = self.config.borrow_mut();
+                    cfg.portal_restore_token = tok;
+                    let _ = cfg.save();
+                }
+            }
+            Err(err) => {
+                eprintln!("[GnomeASR] Background clipboard copy failed: {err}");
+                self.show_window();
+                glib::timeout_future(Duration::from_millis(120)).await;
+                paste::copy_to_clipboard(text);
+            }
+        }
     }
 
     fn transcribe_wav(
@@ -874,15 +956,9 @@ impl AppController {
                     if is_rerun {
                         if c.widgets.window.is_active() {
                             paste::copy_to_clipboard(&text);
-                        } else if let Ok(Some(tok)) = c
-                            .paster
-                            .copy_text_smart(&text, paste_backend, &restore_token)
-                            .await
-                            && !tok.is_empty()
-                        {
-                            let mut cfg = c.config.borrow_mut();
-                            cfg.portal_restore_token = tok;
-                            let _ = cfg.save();
+                        } else {
+                            c.copy_to_clipboard_background(&text, paste_backend, &restore_token)
+                                .await;
                         }
                         *c.status.borrow_mut() = UiStatus::Success {
                             text,
@@ -933,25 +1009,8 @@ impl AppController {
                         } else if c.widgets.window.is_active() {
                             paste::copy_to_clipboard(&text);
                         } else {
-                            match c
-                                .paster
-                                .copy_text_smart(&text, paste_backend, &restore_token)
-                                .await
-                            {
-                                Ok(new_token) => {
-                                    if let Some(tok) = new_token.filter(|t| !t.is_empty()) {
-                                        let mut cfg = c.config.borrow_mut();
-                                        cfg.portal_restore_token = tok;
-                                        let _ = cfg.save();
-                                    }
-                                }
-                                Err(err) => {
-                                    eprintln!("[GnomeASR] Background clipboard copy failed: {err}");
-                                    c.show_window();
-                                    glib::timeout_future(Duration::from_millis(120)).await;
-                                    paste::copy_to_clipboard(&text);
-                                }
-                            }
+                            c.copy_to_clipboard_background(&text, paste_backend, &restore_token)
+                                .await;
                         }
 
                         let auto_reset = pasted || !c.widgets.window.is_visible();
@@ -971,7 +1030,10 @@ impl AppController {
                     }
                 }
                 Err(err) => {
-                    *c.status.borrow_mut() = UiStatus::Failure(err);
+                    *c.status.borrow_mut() = UiStatus::Failure {
+                        message: err,
+                        retry: Some(RetryContext { target, is_rerun }),
+                    };
                     // Bring window up on failure so the user sees Retry / Save .wav options!
                     c.show_window();
                     c.refresh_ui();
@@ -1003,7 +1065,14 @@ impl AppController {
                     && let Some(path) = file.path()
                 {
                     if let Err(err) = std::fs::write(&path, wav.as_slice()) {
-                        *c.status.borrow_mut() = UiStatus::Failure(err.to_string());
+                        let prev_retry = match *c.status.borrow() {
+                            UiStatus::Failure { retry, .. } => retry,
+                            _ => None,
+                        };
+                        *c.status.borrow_mut() = UiStatus::Failure {
+                            message: err.to_string(),
+                            retry: prev_retry,
+                        };
                     } else {
                         *c.last_wav.borrow_mut() = None;
                         *c.status.borrow_mut() = UiStatus::Success {
@@ -1047,7 +1116,7 @@ impl AppController {
                 ctrl.idle_reset_id.borrow_mut().take();
                 if matches!(
                     *ctrl.status.borrow(),
-                    UiStatus::Success { .. } | UiStatus::Failure(_)
+                    UiStatus::Success { .. } | UiStatus::Failure { .. }
                 ) && ctrl.last_wav.borrow().is_none()
                 {
                     ctrl.reset_to_idle();
@@ -1150,6 +1219,7 @@ impl AppController {
                     cfg.apply_target(target);
                     let _ = cfg.save();
                 }
+                c.update_failure_retry_target(target);
                 c.widgets.model_popover.popdown();
                 c.refresh_ui();
             });
@@ -1436,10 +1506,19 @@ impl AppController {
                 }
                 self.refresh_success_controls();
             }
-            UiStatus::Failure(err) => {
+            UiStatus::Failure { message, retry } => {
                 self.widgets.failure_box.set_visible(true);
-                self.widgets.failure_lbl.set_label(&err);
+                self.widgets.failure_lbl.set_label(&message);
                 let has_wav = self.last_wav.borrow().is_some();
+                if has_wav {
+                    let retry_req = resolve_retry_request(retry, active_target);
+                    self.widgets
+                        .failure_model_lbl
+                        .set_label(retry_req.target.display_name());
+                    self.widgets.failure_model_lbl.set_visible(true);
+                } else {
+                    self.widgets.failure_model_lbl.set_visible(false);
+                }
                 self.widgets.retry_btn.set_label(tr(lang, "retry"));
                 self.widgets.retry_btn.set_visible(has_wav);
                 self.widgets.save_wav_btn.set_label(tr(lang, "save_wav"));
@@ -1476,13 +1555,21 @@ impl AppController {
     fn open_settings(self: &Rc<Self>) {
         let c_changed = self.clone();
         let c_key = self.clone();
+        let last_target = Cell::new(self.config.borrow().active_target());
         settings::show_settings_dialog(
             &self.widgets.window,
             self.config.clone(),
             self.api_keys.clone(),
             self.paster.clone(),
             SettingsCallbacks {
-                on_config_changed: Rc::new(move || c_changed.refresh_ui()),
+                on_config_changed: Rc::new(move || {
+                    let new_target = c_changed.config.borrow().active_target();
+                    if new_target != last_target.get() {
+                        last_target.set(new_target);
+                        c_changed.update_failure_retry_target(new_target);
+                    }
+                    c_changed.refresh_ui();
+                }),
                 on_api_key_changed: Rc::new(move || c_key.refresh_ui()),
                 on_apply_theme: Rc::new(apply_theme),
             },
@@ -1764,6 +1851,10 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         .justify(Justification::Center)
         .max_width_chars(38)
         .build();
+    let failure_model_lbl = Label::builder()
+        .css_classes(["dim-label", "caption"])
+        .visible(false)
+        .build();
     let fail_btns = GtkBox::builder()
         .orientation(Orientation::Horizontal)
         .spacing(8)
@@ -1786,6 +1877,7 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
     fail_btns.append(&discard_btn);
     failure_box.append(&fail_icon);
     failure_box.append(&failure_lbl);
+    failure_box.append(&failure_model_lbl);
     failure_box.append(&fail_btns);
     center.append(&failure_box);
 
@@ -1895,6 +1987,7 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         done_btn,
         failure_box,
         failure_lbl,
+        failure_model_lbl,
         retry_btn,
         save_wav_btn,
         discard_btn,
@@ -1908,5 +2001,90 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         model_dot_lbl,
         model_label,
         model_popover,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{GeminiMode, GeminiModel, WhisperModel};
+
+    #[test]
+    fn resolve_retry_request_preserves_failed_rerun_target_and_mode() {
+        let gemini_smart =
+            TranscriptionTarget::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Smart);
+        let whisper_turbo = TranscriptionTarget::Groq(WhisperModel::WhisperLargeV3Turbo);
+
+        // Failed Re-run (e.g. footer was switched to Whisper before clicking Re-run -> Gemini Smart)
+        let failed = Some(RetryContext {
+            target: gemini_smart,
+            is_rerun: true,
+        });
+        assert_eq!(
+            resolve_retry_request(failed, whisper_turbo),
+            RetryContext {
+                target: gemini_smart,
+                is_rerun: true,
+            }
+        );
+
+        // Failed initial dictation preserves its target with is_rerun = false
+        let failed_initial = Some(RetryContext {
+            target: gemini_smart,
+            is_rerun: false,
+        });
+        assert_eq!(
+            resolve_retry_request(failed_initial, whisper_turbo),
+            RetryContext {
+                target: gemini_smart,
+                is_rerun: false,
+            }
+        );
+
+        // Missing retry context falls back to active config target with is_rerun = false
+        assert_eq!(
+            resolve_retry_request(None, whisper_turbo),
+            RetryContext {
+                target: whisper_turbo,
+                is_rerun: false,
+            }
+        );
+    }
+
+    #[test]
+    fn override_retry_target_updates_model_and_preserves_rerun_flag() {
+        let gemini_smart =
+            TranscriptionTarget::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Smart);
+        let whisper_turbo = TranscriptionTarget::Groq(WhisperModel::WhisperLargeV3Turbo);
+
+        assert_eq!(
+            override_retry_target(
+                Some(RetryContext {
+                    target: gemini_smart,
+                    is_rerun: true,
+                }),
+                whisper_turbo,
+            ),
+            Some(RetryContext {
+                target: whisper_turbo,
+                is_rerun: true,
+            })
+        );
+
+        assert_eq!(
+            override_retry_target(
+                Some(RetryContext {
+                    target: gemini_smart,
+                    is_rerun: false,
+                }),
+                whisper_turbo,
+            ),
+            Some(RetryContext {
+                target: whisper_turbo,
+                is_rerun: false,
+            })
+        );
+
+        assert_eq!(override_retry_target(None, whisper_turbo), None);
     }
 }

@@ -2,6 +2,13 @@
 
 All notable changes to **GnomeASR** will be documented in this file.
 
+## [1.2.3] — 2026-12-18
+
+### Fixed
+- Fixed **Retry** after a failed one-shot **Re-run** (e.g., HTTP 503 from Gemini) silently falling back to the default footer model with `is_rerun = false` instead of retrying the model and mode that actually failed.
+- Display the pending retry model caption on the Failure screen and update it automatically if the user explicitly switches models via the HUD footer or Settings while on the Failure screen.
+- Fixed silent failure swallowing when background clipboard copy fails after a **Re-run** while the HUD window is unfocused (now falls back to presenting the window and copying via GTK clipboard, matching standard dictation).
+
 ## [1.2.2] — 2026-12-17
 
 ### Fixed
