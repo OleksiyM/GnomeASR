@@ -50,14 +50,14 @@ type FnPaSimpleRead = unsafe extern "C" fn(
 ) -> c_int;
 
 type FnPaSimpleFree = unsafe extern "C" fn(s: *mut c_void);
-type FnPaSimpleStrerror = unsafe extern "C" fn(error: c_int) -> *const c_char;
+type FnPaStrerror = unsafe extern "C" fn(error: c_int) -> *const c_char;
 
 struct PulseSimpleLib {
     handle: *mut c_void,
     simple_new: FnPaSimpleNew,
     simple_read: FnPaSimpleRead,
     simple_free: FnPaSimpleFree,
-    simple_strerror: FnPaSimpleStrerror,
+    simple_strerror: Option<FnPaStrerror>,
 }
 
 // Function pointers loaded from libpulse-simple.so.0 are process-global symbols.
@@ -77,32 +77,36 @@ impl PulseSimpleLib {
             let sym_new = libc::dlsym(handle, c"pa_simple_new".as_ptr());
             let sym_read = libc::dlsym(handle, c"pa_simple_read".as_ptr());
             let sym_free = libc::dlsym(handle, c"pa_simple_free".as_ptr());
-            let sym_err = libc::dlsym(handle, c"pa_simple_strerror".as_ptr());
+            let sym_err = libc::dlsym(handle, c"pa_strerror".as_ptr());
 
-            if sym_new.is_null() || sym_read.is_null() || sym_free.is_null() || sym_err.is_null() {
+            if sym_new.is_null() || sym_read.is_null() || sym_free.is_null() {
                 libc::dlclose(handle);
                 return None;
             }
+
+            let simple_strerror = (!sym_err.is_null())
+                .then(|| std::mem::transmute::<*mut c_void, FnPaStrerror>(sym_err));
 
             Some(Self {
                 handle,
                 simple_new: std::mem::transmute::<*mut c_void, FnPaSimpleNew>(sym_new),
                 simple_read: std::mem::transmute::<*mut c_void, FnPaSimpleRead>(sym_read),
                 simple_free: std::mem::transmute::<*mut c_void, FnPaSimpleFree>(sym_free),
-                simple_strerror: std::mem::transmute::<*mut c_void, FnPaSimpleStrerror>(sym_err),
+                simple_strerror,
             })
         }
     }
 
     fn error_string(&self, err: c_int) -> String {
-        unsafe {
-            let ptr = (self.simple_strerror)(err);
-            if ptr.is_null() {
-                format!("Pulse error {err}")
-            } else {
-                CStr::from_ptr(ptr).to_string_lossy().into_owned()
+        if let Some(strerror) = self.simple_strerror {
+            unsafe {
+                let ptr = strerror(err);
+                if !ptr.is_null() {
+                    return CStr::from_ptr(ptr).to_string_lossy().into_owned();
+                }
             }
         }
+        format!("Pulse error {err}")
     }
 }
 
@@ -413,5 +417,28 @@ mod tests {
         assert!(medium < loud);
         assert!(loud < peak);
         assert!((peak - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn pulse_simple_lib_opens_when_shared_library_is_present() {
+        let present = unsafe {
+            let handle = libc::dlopen(
+                c"libpulse-simple.so.0".as_ptr(),
+                libc::RTLD_LAZY | libc::RTLD_LOCAL,
+            );
+            if handle.is_null() {
+                false
+            } else {
+                libc::dlclose(handle);
+                true
+            }
+        };
+        if !present {
+            return;
+        }
+
+        let lib = PulseSimpleLib::open().expect("libpulse-simple.so.0 should open when installed");
+        assert!(lib.simple_strerror.is_some());
+        assert!(!lib.error_string(0).is_empty());
     }
 }

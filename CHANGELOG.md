@@ -2,6 +2,12 @@
 
 All notable changes to **GnomeASR** will be documented in this file.
 
+## [1.2.4] — 2026-12-20
+
+### Fixed
+- Fixed in-process `libpulse-simple.so.0` audio capture never activating due to looking up the nonexistent `pa_simple_strerror` symbol instead of `pa_strerror` (which previously caused `GnomeASR` to always fall back to `pw-record` and fail on systems without `pipewire-utils`).
+- Made `pa_strerror` lookup optional with a numeric error-code fallback so core capture only requires `pa_simple_new`, `pa_simple_read`, and `pa_simple_free`.
+
 ## [1.2.3] — 2026-12-18
 
 ### Fixed
