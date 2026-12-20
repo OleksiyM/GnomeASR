@@ -14,6 +14,7 @@ Usage:
 Options:
   --toggle               Toggle recording in the running instance
   --show                 Show and focus the GnomeASR window
+  --edit                 Open the Voice Editor window
   --background, --minimized
                          Start quietly in the top-bar tray
   --quit                 Quit the running instance
@@ -51,6 +52,7 @@ fn main() -> glib::ExitCode {
 
         let toggle = args.iter().any(|a| a == "--toggle");
         let show = args.iter().any(|a| a == "--show");
+        let edit = args.iter().any(|a| a == "--edit");
         let background = args
             .iter()
             .any(|a| a == "--background" || a == "--minimized");
@@ -69,13 +71,15 @@ fn main() -> glib::ExitCode {
         if is_first_start {
             // Keep app alive when main window is hidden in the tray.
             *hold_cmd.borrow_mut() = Some(app.hold());
-            let start_hidden = background || toggle;
+            let start_hidden = background || toggle || edit;
             let built = AppController::build(app, start_hidden);
             *ctrl_cmd.borrow_mut() = Some(built);
         }
 
         if let Some(c) = ctrl_cmd.borrow().as_ref() {
-            if show {
+            if edit {
+                c.open_voice_editor(None);
+            } else if show {
                 c.show_window();
             } else if toggle {
                 c.toggle_recording(true);

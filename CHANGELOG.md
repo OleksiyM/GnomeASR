@@ -2,6 +2,21 @@
 
 All notable changes to **GnomeASR** will be documented in this file.
 
+## [1.3.0] — 2026-12-20
+
+### Added
+- **Standalone Voice Editor (`--edit`, Tray menu & HUD hand-off)**:
+  - Dedicated resizable Libadwaita window for iterative voice editing of any text (from clipboard, pasted notes/posts, fresh dictation, or one-click hand-off from the HUD `Success` screen) while keeping the classic 370×350 dictation HUD minimal and untouched.
+  - Powered by **Gemini Transcribe 1 (`source_text`, `Smart` mode, up to 64 KiB UTF-8, `store: false`)** for spoken rewriting, structuring, formatting, translation, targeted edits, and appending dictation.
+  - **Automatic RAM-only version history (`v0 · Original`, `v1`, `v2`, …)**: auto-snapshots before each voice edit and preserves manual edits & branched iterations without overwriting prior versions, with `← / vX / vY / →` navigation.
+  - **Split Compare view**: toggleable side-by-side read-only comparison pane against `v0 · Original` or any prior version.
+  - **Fail-safe RAM Retry & Gemini key guidance**: failed edits preserve the recorded instruction in RAM with inline **Retry** without losing text; missing Gemini API key shows an actionable Settings banner and disables voice actions cleanly.
+  - Coordinated microphone lock and tray status synchronization across the main HUD and Voice Editor (global shortcut stops an active Voice Editor recording).
+
+### Changed
+- Updated app description and positioning to reflect both voice dictation and voice editing across `Cargo.toml`, desktop metadata, `README.md`, and `site/`.
+- Added `Open Voice Editor` desktop launcher action (`gnome-asr --edit`) and refreshed EN / RU / UK translations.
+
 ## [1.2.4] — 2026-12-20
 
 ### Fixed

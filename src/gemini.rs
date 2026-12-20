@@ -10,6 +10,7 @@ pub const INTERACTIONS_ENDPOINT: &str =
     "https://generativelanguage.googleapis.com/v1beta/interactions";
 pub const API_REVISION: &str = "2026-05-20";
 pub const MAX_INLINE_REQUEST_BYTES: usize = 20 * 1024 * 1024;
+pub const MAX_SOURCE_TEXT_BYTES: usize = 64 * 1024;
 const MAX_VOCAB_TERMS: usize = 1000;
 
 pub struct GeminiTranscriptionRequest<'a> {
@@ -19,6 +20,7 @@ pub struct GeminiTranscriptionRequest<'a> {
     pub mode: GeminiMode,
     pub language: DictationLanguage,
     pub custom_vocabulary: &'a str,
+    pub source_text: Option<&'a str>,
 }
 
 pub fn parse_custom_vocabulary(raw: &str) -> Vec<String> {
@@ -43,7 +45,23 @@ pub fn build_request_body(req: &GeminiTranscriptionRequest<'_>) -> Result<Vec<u8
     let audio_b64 = glib::base64_encode(req.wav_bytes);
 
     let mut transcription_config = serde_json::Map::new();
-    transcription_config.insert("mode".to_string(), json!(req.mode.as_api_str()));
+    match req.source_text.filter(|s| !s.trim().is_empty()) {
+        Some(text) => {
+            if text.len() > MAX_SOURCE_TEXT_BYTES {
+                return Err("Source text exceeds Gemini 64 KiB limit.".to_string());
+            }
+            transcription_config.insert(
+                "mode".to_string(),
+                json!({
+                    "type": "smart",
+                    "source_text": text
+                }),
+            );
+        }
+        None => {
+            transcription_config.insert("mode".to_string(), json!(req.mode.as_api_str()));
+        }
+    }
 
     if let Some(code) = req.language.as_bcp47_str() {
         transcription_config.insert("language_codes".to_string(), json!([code]));
@@ -276,6 +294,7 @@ mod tests {
             mode: GeminiMode::Smart,
             language: DictationLanguage::Uk,
             custom_vocabulary: "GnomeASR, Wayland",
+            source_text: None,
         })
         .expect("build request");
 
@@ -308,6 +327,7 @@ mod tests {
             mode: GeminiMode::Verbatim,
             language: DictationLanguage::Auto,
             custom_vocabulary: "   ",
+            source_text: None,
         })
         .expect("build auto request");
         let auto_parsed: Value = serde_json::from_slice(&auto_body).expect("valid json");
@@ -327,9 +347,67 @@ mod tests {
             mode: GeminiMode::Smart,
             language: DictationLanguage::Auto,
             custom_vocabulary: "",
+            source_text: None,
         })
         .expect_err("should reject >20MB JSON");
         assert!(err.contains("20 MB"));
+    }
+
+    #[test]
+    fn request_builder_encodes_source_text_and_validates_limit() {
+        let wav = vec![0x52, 0x49, 0x46, 0x46, 0x01, 0x02];
+        let body = build_request_body(&GeminiTranscriptionRequest {
+            wav_bytes: &wav,
+            api_key: "AIza_test",
+            model: GeminiModel::GeminiTranscribe1,
+            mode: GeminiMode::Verbatim,
+            language: DictationLanguage::Ru,
+            custom_vocabulary: "GnomeASR",
+            source_text: Some("Original draft text."),
+        })
+        .expect("build voice edit request");
+
+        let parsed: Value = serde_json::from_slice(&body).expect("valid json");
+        let tc = &parsed["generation_config"]["transcription_config"];
+        assert_eq!(parsed["store"], false);
+        assert_eq!(
+            tc["mode"],
+            json!({
+                "type": "smart",
+                "source_text": "Original draft text."
+            })
+        );
+        assert_eq!(tc["language_codes"], json!(["ru-RU"]));
+        assert_eq!(tc["custom_vocabulary"], json!(["GnomeASR"]));
+
+        let blank_body = build_request_body(&GeminiTranscriptionRequest {
+            wav_bytes: &wav,
+            api_key: "AIza_test",
+            model: GeminiModel::GeminiTranscribe1,
+            mode: GeminiMode::Verbatim,
+            language: DictationLanguage::Auto,
+            custom_vocabulary: "",
+            source_text: Some("   \n\t "),
+        })
+        .expect("build blank source_text request");
+        let blank_parsed: Value = serde_json::from_slice(&blank_body).expect("valid json");
+        assert_eq!(
+            blank_parsed["generation_config"]["transcription_config"]["mode"],
+            "verbatim"
+        );
+
+        let oversized = "a".repeat(MAX_SOURCE_TEXT_BYTES + 1);
+        let err = build_request_body(&GeminiTranscriptionRequest {
+            wav_bytes: &wav,
+            api_key: "AIza_test",
+            model: GeminiModel::GeminiTranscribe1,
+            mode: GeminiMode::Smart,
+            language: DictationLanguage::Auto,
+            custom_vocabulary: "",
+            source_text: Some(&oversized),
+        })
+        .expect_err("should reject >64 KiB source_text");
+        assert!(err.contains("64 KiB"));
     }
 
     #[test]

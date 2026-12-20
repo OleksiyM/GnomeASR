@@ -2,7 +2,7 @@
 Type=Application
 Name=GnomeASR
 GenericName=Voice Dictation
-Comment=Instant RAM-only voice dictation for GNOME Wayland powered by Groq Whisper & Gemini Transcribe
+Comment=Instant RAM-only voice dictation & voice editing for GNOME Wayland powered by Groq Whisper & Gemini Transcribe
 Exec=gnome-asr
 Icon=io.github.OleksiyM.GnomeASR
 Terminal=false
@@ -10,7 +10,7 @@ Categories=AudioVideo;Audio;GTK;
 Keywords=dictation;speech;whisper;gemini;asr;voice;groq;wayland;
 StartupNotify=true
 StartupWMClass=io.github.OleksiyM.GnomeASR
-Actions=ToggleRecording;ShowWindow;
+Actions=ToggleRecording;ShowWindow;OpenVoiceEditor;
 
 [Desktop Action ToggleRecording]
 Name=Toggle Voice Dictation
@@ -19,3 +19,7 @@ Exec=gnome-asr --toggle
 [Desktop Action ShowWindow]
 Name=Show GnomeASR
 Exec=gnome-asr --show
+
+[Desktop Action OpenVoiceEditor]
+Name=Open Voice Editor
+Exec=gnome-asr --edit

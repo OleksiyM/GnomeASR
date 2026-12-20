@@ -3,6 +3,7 @@ use crate::audio::{self, AudioCapture, MIN_VALID_SAMPLES};
 use crate::config::{
     APP_ID, ApiKeys, Config, PasteBackend, Provider, ThemePreference, TranscriptionTarget,
 };
+use crate::editor::{VoiceEditorCallbacks, VoiceEditorController};
 use crate::gemini::{self, GeminiTranscriptionRequest};
 use crate::groq::{self, TranscriptionRequest};
 use crate::i18n::tr;
@@ -49,6 +50,19 @@ fn ensure_app_css() {
                 }
                 .asr-mic-btn:hover {
                     box-shadow: 0 10px 26px alpha(#ec4899, 0.45);
+                }
+                .asr-voice-edit-btn {
+                    background-image: linear-gradient(135deg, #ec4899, #8b5cf6 52%, #3b82f6);
+                    color: #ffffff;
+                    font-weight: 700;
+                    box-shadow: 0 4px 14px alpha(#8b5cf6, 0.30);
+                }
+                .asr-voice-edit-btn:hover {
+                    box-shadow: 0 6px 18px alpha(#ec4899, 0.42);
+                }
+                .asr-voice-edit-btn:disabled {
+                    opacity: 0.45;
+                    box-shadow: none;
                 }
                 .asr-stop-btn {
                     min-width: 54px;
@@ -193,6 +207,7 @@ struct Widgets {
     success_badge_lbl: Label,
     success_text_view: TextView,
     copy_again_btn: Button,
+    open_editor_btn: Button,
     retranscribe_btn: MenuButton,
     retranscribe_lbl: Label,
     retranscribe_popover: Popover,
@@ -223,6 +238,7 @@ pub struct AppController {
     api_keys: Rc<RefCell<ApiKeys>>,
     paster: Rc<PortalPaster>,
     tray: RefCell<Option<Rc<TrayHandle>>>,
+    editor: RefCell<Option<Rc<VoiceEditorController>>>,
     widgets: Widgets,
 
     status: RefCell<UiStatus>,
@@ -259,6 +275,7 @@ impl AppController {
             api_keys: Rc::new(RefCell::new(api_keys)),
             paster: Rc::new(PortalPaster::new()),
             tray: RefCell::new(None),
+            editor: RefCell::new(None),
             widgets,
             status: RefCell::new(UiStatus::Idle),
             capture: RefCell::new(None),
@@ -298,6 +315,14 @@ impl AppController {
                 Rc::new(move || {
                     if let Some(ctrl) = c.upgrade() {
                         ctrl.toggle_recording(false);
+                    }
+                })
+            },
+            on_open_editor: {
+                let c = Rc::downgrade(self);
+                Rc::new(move || {
+                    if let Some(ctrl) = c.upgrade() {
+                        ctrl.open_voice_editor(None);
                     }
                 })
             },
@@ -482,6 +507,18 @@ impl AppController {
                 if let Some(text) = maybe_text {
                     paste::copy_to_clipboard(&text);
                     c.refresh_success_controls();
+                }
+            });
+        }
+        {
+            let c = self.clone();
+            self.widgets.open_editor_btn.connect_clicked(move |_| {
+                let buf = c.widgets.success_text_view.buffer();
+                let text = buf
+                    .text(&buf.start_iter(), &buf.end_iter(), false)
+                    .to_string();
+                if !text.trim().is_empty() {
+                    c.open_voice_editor(Some(text));
                 }
             });
         }
@@ -683,7 +720,88 @@ impl AppController {
         self.sync_tray();
     }
 
+    pub fn open_voice_editor(self: &Rc<Self>, initial_text: Option<String>) {
+        let existing = self.editor.borrow().clone();
+        let editor = match existing {
+            Some(ed) => ed,
+            None => {
+                let ed = VoiceEditorController::build(
+                    &self.app,
+                    self.config.clone(),
+                    self.api_keys.clone(),
+                    VoiceEditorCallbacks {
+                        on_state_changed: {
+                            let c = Rc::downgrade(self);
+                            Rc::new(move || {
+                                if let Some(ctrl) = c.upgrade() {
+                                    ctrl.sync_tray();
+                                    ctrl.refresh_hud_mic_sensitivity();
+                                }
+                            })
+                        },
+                        on_open_settings: {
+                            let c = Rc::downgrade(self);
+                            Rc::new(move || {
+                                if let Some(ctrl) = c.upgrade() {
+                                    ctrl.open_settings();
+                                }
+                            })
+                        },
+                        on_quit: {
+                            let c = Rc::downgrade(self);
+                            Rc::new(move || {
+                                if let Some(ctrl) = c.upgrade() {
+                                    ctrl.quit_app();
+                                }
+                            })
+                        },
+                        is_hud_busy: {
+                            let c = Rc::downgrade(self);
+                            Rc::new(move || c.upgrade().is_some_and(|ctrl| ctrl.is_hud_busy()))
+                        },
+                    },
+                );
+                *self.editor.borrow_mut() = Some(ed.clone());
+                ed
+            }
+        };
+        editor.open(initial_text);
+    }
+
+    fn is_hud_busy(&self) -> bool {
+        matches!(
+            *self.status.borrow(),
+            UiStatus::Recording | UiStatus::Uploading | UiStatus::Transcribing
+        )
+    }
+
+    fn is_editor_busy(&self) -> bool {
+        self.editor.borrow().as_ref().is_some_and(|ed| ed.is_busy())
+    }
+
+    fn refresh_hud_mic_sensitivity(&self) {
+        let busy = self.is_editor_busy();
+        self.widgets.mic_btn.set_sensitive(!busy);
+    }
+
+    fn refresh_editor_ui(&self) {
+        let ed = self.editor.borrow().clone();
+        if let Some(ed) = ed {
+            ed.refresh_ui();
+        }
+    }
+
     pub fn toggle_recording(self: &Rc<Self>, from_hotkey: bool) {
+        let editor = self.editor.borrow().clone();
+        if let Some(ed) = editor {
+            if ed.is_recording() {
+                ed.stop_recording_and_apply();
+                return;
+            }
+            if ed.is_busy() {
+                return;
+            }
+        }
         let current = self.status.borrow().clone();
         match current {
             UiStatus::Recording => {
@@ -943,6 +1061,7 @@ impl AppController {
                         mode,
                         language,
                         custom_vocabulary: &custom_vocabulary,
+                        source_text: None,
                     })
                     .await
                 }
@@ -1318,14 +1437,33 @@ impl AppController {
                 .success_badge_lbl
                 .set_label(tr(lang, "saved_wav"));
             self.widgets.copy_again_btn.set_visible(false);
+            self.widgets.open_editor_btn.set_visible(false);
             self.widgets.retranscribe_btn.set_visible(false);
             self.widgets.done_btn.set_label(tr(lang, "done"));
             self.widgets.done_btn.add_css_class("suggested-action");
             return;
         }
 
+        let buf = self.widgets.success_text_view.buffer();
+        let has_text = !buf
+            .text(&buf.start_iter(), &buf.end_iter(), false)
+            .trim()
+            .is_empty();
+        let has_gemini = self.api_keys.borrow().has_key(Provider::Gemini);
+
         self.widgets.success_text_view.set_editable(true);
         self.widgets.copy_again_btn.set_visible(true);
+        self.widgets.open_editor_btn.set_visible(true);
+        self.widgets
+            .open_editor_btn
+            .set_sensitive(has_gemini && has_text);
+        self.widgets
+            .open_editor_btn
+            .set_tooltip_text(Some(if has_gemini {
+                tr(lang, "open_in_voice_editor_tip")
+            } else {
+                tr(lang, "voice_editor_needs_gemini_key")
+            }));
         self.widgets
             .retranscribe_btn
             .set_visible(has_wav && has_alternatives);
@@ -1528,6 +1666,8 @@ impl AppController {
         }
 
         self.widgets.backdrop_area.queue_draw();
+        self.refresh_hud_mic_sensitivity();
+        self.refresh_editor_ui();
         self.sync_tray();
     }
 
@@ -1535,13 +1675,30 @@ impl AppController {
         let Some(tray) = self.tray.borrow().as_ref().cloned() else {
             return;
         };
-        let status = self.status.borrow().clone();
-        let is_recording = matches!(status, UiStatus::Recording);
-        let icon_state = match status {
-            UiStatus::Recording if self.is_warning_window() => TrayIconState::RecordingWarning,
-            UiStatus::Recording => TrayIconState::Recording,
-            UiStatus::Uploading | UiStatus::Transcribing => TrayIconState::Transcribing,
-            _ => TrayIconState::Idle,
+        let editor = self.editor.borrow().clone();
+        let (icon_state, is_recording) = if let Some(ed) = editor
+            && ed.is_busy()
+        {
+            if ed.is_recording() {
+                let st = if ed.is_warning_window() {
+                    TrayIconState::RecordingWarning
+                } else {
+                    TrayIconState::Recording
+                };
+                (st, true)
+            } else {
+                (TrayIconState::Transcribing, false)
+            }
+        } else {
+            let status = self.status.borrow().clone();
+            let is_rec = matches!(status, UiStatus::Recording);
+            let icon_st = match status {
+                UiStatus::Recording if self.is_warning_window() => TrayIconState::RecordingWarning,
+                UiStatus::Recording => TrayIconState::Recording,
+                UiStatus::Uploading | UiStatus::Transcribing => TrayIconState::Transcribing,
+                _ => TrayIconState::Idle,
+            };
+            (icon_st, is_rec)
         };
         let ui_lang = self.config.borrow().ui_language;
         tray.set_state(
@@ -1582,6 +1739,9 @@ impl AppController {
     }
 
     pub fn quit_app(&self) {
+        if let Some(ed) = self.editor.borrow().clone() {
+            ed.cancel_recording();
+        }
         self.cancel_timers();
         *self.capture.borrow_mut() = None;
         self.app.quit();
@@ -1797,6 +1957,11 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         .css_classes(["flat", "circular"])
         .tooltip_text(tr(lang, "copy"))
         .build();
+    let open_editor_btn = Button::builder()
+        .icon_name("document-edit-symbolic")
+        .css_classes(["flat", "circular"])
+        .tooltip_text(tr(lang, "open_in_voice_editor_tip"))
+        .build();
     let retranscribe_popover = Popover::new();
     let retranscribe_inner = GtkBox::builder()
         .orientation(Orientation::Horizontal)
@@ -1826,6 +1991,7 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         .css_classes(["suggested-action", "pill"])
         .build();
     success_btns.append(&copy_again_btn);
+    success_btns.append(&open_editor_btn);
     success_btns.append(&retranscribe_btn);
     success_btns.append(&done_btn);
     success_box.append(&success_badge_lbl);
@@ -1981,6 +2147,7 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         success_badge_lbl,
         success_text_view,
         copy_again_btn,
+        open_editor_btn,
         retranscribe_btn,
         retranscribe_lbl,
         retranscribe_popover,

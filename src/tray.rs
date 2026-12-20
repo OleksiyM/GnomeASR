@@ -134,6 +134,7 @@ pub enum TrayIconState {
 pub struct TrayCallbacks {
     pub on_toggle_window: Rc<dyn Fn()>,
     pub on_toggle_recording: Rc<dyn Fn()>,
+    pub on_open_editor: Rc<dyn Fn()>,
     pub on_open_settings: Rc<dyn Fn()>,
     pub on_open_about: Rc<dyn Fn()>,
     pub on_quit: Rc<dyn Fn()>,
@@ -553,6 +554,10 @@ fn handle_menu_click(id: i32, callbacks: &TrayCallbacks) -> bool {
             (callbacks.on_quit)();
             true
         }
+        7 => {
+            (callbacks.on_open_editor)();
+            true
+        }
         _ => false,
     }
 }
@@ -583,6 +588,11 @@ fn menu_items(is_recording: bool, is_visible: bool, lang: UiLanguage) -> Vec<Men
         MenuItemSpec {
             id: 2,
             label: win_label.to_string(),
+            is_separator: false,
+        },
+        MenuItemSpec {
+            id: 7,
+            label: tr(lang, "tray_voice_editor").to_string(),
             is_separator: false,
         },
         MenuItemSpec {
@@ -949,5 +959,12 @@ mod tests {
         assert_ne!(idle_en[1].label, rec_en[1].label);
         assert_ne!(rec_en[0].label, rec_ru[0].label);
         assert_ne!(rec_ru[0].label, rec_uk[0].label);
+
+        let editor_en = idle_en.iter().find(|it| it.id == 7).unwrap();
+        let editor_ru = rec_ru.iter().find(|it| it.id == 7).unwrap();
+        let editor_uk = rec_uk.iter().find(|it| it.id == 7).unwrap();
+        assert_eq!(editor_en.label, "Voice Editor");
+        assert_ne!(editor_en.label, editor_ru.label);
+        assert_ne!(editor_ru.label, editor_uk.label);
     }
 }

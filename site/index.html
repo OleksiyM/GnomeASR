@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GnomeASR — Instant RAM-Only Voice Dictation for GNOME Wayland</title>
-  <meta name="description" content="Native Rust + GTK4 voice dictation for GNOME Wayland powered by Groq Whisper & Gemini Transcribe 1. 100% RAM audio pipeline, live model switching, RAM re-run, and silent GNOME Helper or Wayland portal auto-paste.">
+  <title>GnomeASR — Instant RAM-Only Voice Dictation &amp; Editing for GNOME Wayland</title>
+  <meta name="description" content="Native Rust + GTK4 voice dictation & voice editing for GNOME Wayland powered by Groq Whisper & Gemini Transcribe 1. 100% RAM audio pipeline, standalone Voice Editor with version history & split compare, live model switching, and silent GNOME Helper or Wayland portal auto-paste.">
   <meta name="author" content="Alex & Eva">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://oleksiym.github.io/GnomeASR/">
-  <meta property="og:title" content="GnomeASR — Instant Voice Dictation for GNOME Wayland">
-  <meta property="og:description" content="Zero temporary files on disk. Fast Groq Whisper & Gemini Transcribe 1 dictation with live HUD switching, RAM re-run, and silent GNOME Helper or Wayland portal auto-paste.">
+  <meta property="og:title" content="GnomeASR — Voice Dictation &amp; Editing for GNOME Wayland">
+  <meta property="og:description" content="Zero temporary files on disk. Fast Groq Whisper & Gemini Transcribe 1 dictation, standalone Voice Editor with RAM version history & split compare, and silent GNOME Helper or Wayland portal auto-paste.">
   <meta property="og:image" content="https://oleksiym.github.io/GnomeASR/assets/icon.svg">
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="stylesheet" href="style.css">
@@ -38,9 +38,9 @@
         <p class="eyebrow">Rust · GTK4 · Libadwaita · GNOME Wayland</p>
         <h1>Speak once.<br><span class="gradient-text">Paste anywhere.</span></h1>
         <p class="lead">
-          Native voice dictation built from the ground up for GNOME on Wayland.
+          Native voice dictation and voice editing built from the ground up for GNOME on Wayland.
           Streams 16&nbsp;kHz audio strictly in RAM, transcribes with <strong>Groq Whisper</strong> or <strong>Gemini Transcribe 1</strong> (<code>Smart</code> &amp; <code>Verbatim</code>),
-          and delivers text straight to your active window or clipboard — even when the HUD stays hidden.
+          and delivers text straight to your active window — or refine any text by voice in the standalone <strong>Voice Editor</strong>.
         </p>
 
         <div class="hero-actions">
@@ -50,9 +50,9 @@
 
         <ul class="hero-specs" aria-label="Highlights">
           <li>RAM-only audio</li>
+          <li>Voice Editor</li>
           <li>Groq &amp; Gemini</li>
           <li>Native Wayland</li>
-          <li>Terminal-aware paste</li>
         </ul>
       </div>
 
@@ -135,9 +135,9 @@
         </article>
 
         <article class="card">
-          <div class="card-tag">Global Shortcut</div>
-          <h3>Layout-Independent Shortcut</h3>
-          <p>Registers a native GNOME <code>custom-keybindings</code> slot using hardware keycodes — so <kbd>Super</kbd> + <kbd>Z</kbd> triggers identically on EN, RU, and UA keyboard layouts.</p>
+          <div class="card-tag">Voice Editor</div>
+          <h3>Iterative Voice Editing &amp; Compare</h3>
+          <p>Open from the tray, <code>gnome-asr --edit</code>, or the HUD result view to rewrite, structure, translate, or append any text by voice via Gemini <code>source_text</code> (up to 64&nbsp;KiB, <code>store: false</code>). Keeps automatic RAM version history (<code>v0</code>, <code>v1</code>, …) with a side-by-side <strong>Compare</strong> pane.</p>
         </article>
 
         <article class="card">
