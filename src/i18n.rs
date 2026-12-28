@@ -70,6 +70,9 @@ fn tr_en(key: &'static str) -> &'static str {
         "missing_api_key" => "API key is not configured",
         "missing_api_key_groq" => "Groq API key is not configured",
         "missing_api_key_gemini" => "Gemini API key is not configured",
+        "missing_local_model" => {
+            "No local TinyASR language pack is installed. Download one in Settings."
+        }
         "save_wav_title" => "Save Dictation Audio",
         "saved_wav" => "Audio saved to disk",
         "warning_auto_stop" => "Auto-stop in",
@@ -93,8 +96,12 @@ fn tr_en(key: &'static str) -> &'static str {
         "page_appearance" => "Appearance",
         "group_provider" => "Active Provider",
         "provider_row" => "Transcription Provider",
-        "provider_groq_desc" => "Groq Whisper — ultra-fast open-weight speech recognition",
-        "provider_gemini_desc" => "Gemini Transcribe 1 — smart formatting & code-switching",
+        "provider_groq_desc" => "Fast cloud Whisper",
+        "provider_gemini_desc" => "Cloud · smart formatting",
+        "provider_local_desc" => "Offline · no API key",
+        "group_cloud_providers" => "Cloud Providers",
+        "provider_status_configured" => "Configured",
+        "provider_status_no_key" => "API key not set",
         "group_api" => "Groq API & Model",
         "api_key_row" => "Groq API Key",
         "api_key_hint" => {
@@ -121,15 +128,56 @@ fn tr_en(key: &'static str) -> &'static str {
             "Exact word-for-word transcript preserving speech as spoken."
         }
         "group_prompt" => "Style Prompt & Vocabulary",
-        "style_prompt_title" => "Editable Style & Punctuation Prompt (Groq Whisper)",
+        "prompt_expander_title" => "Style & Punctuation Prompt",
+        "prompt_summary_default" => "Groq Whisper · Default",
+        "prompt_summary_custom" => "Groq Whisper · Customized",
         "style_prompt_hint" => {
             "Sent to Groq Whisper as context to guide punctuation, capitalization, and mixed-language switching."
         }
         "reset_prompt" => "Reset to default",
-        "vocab_title" => "Custom Vocabulary (comma or newline separated)",
+        "vocab_expander_title" => "Custom Vocabulary",
+        "vocab_summary_empty" => "Empty · Shared across all providers",
+        "vocab_summary_shared" => "Shared across all providers",
+        "vocab_term_singular" => "term",
+        "vocab_term_plural" => "terms",
         "vocab_hint" => {
-            "Shared across providers: appended to Groq Whisper prompt and sent natively to Gemini Transcribe (up to 1,000 terms)."
+            "Comma or newline separated. Appended to Groq Whisper prompt, sent natively to Gemini Transcribe (up to 1,000 terms), and used for TinyASR context biasing."
         }
+        "group_local" => "Local (TinyASR)",
+        "local_status_row" => "Installed Models",
+        "local_status_empty" => "No language packs installed",
+        "local_packs_singular" => "pack",
+        "local_packs_plural" => "packs",
+        "local_check_updates_btn" => "Check for updates",
+        "local_checking_updates" => "Checking…",
+        "local_models_uptodate" => "Models are up to date",
+        "local_updates_available_badge" => "Model updates available",
+        "local_app_update_required" => "Update GnomeASR for newer models",
+        "local_check_updates_failed" => "Could not check model updates",
+        "local_auto_check_row" => "Check for model updates on startup",
+        "local_auto_check_desc" => {
+            "Checks silently once a day and shows a subtle badge (no desktop notifications)."
+        }
+        "local_unload_row" => "Unload model from RAM",
+        "local_unload_desc" => "Auto-free after idle",
+        "local_unload_immediately" => "Immediately",
+        "local_unload_1m" => "After 1 min",
+        "local_unload_5m" => "After 5 min",
+        "local_unload_15m" => "After 15 min",
+        "local_unload_never" => "Never",
+        "local_ram_row" => "Model in RAM",
+        "local_ram_loaded" => "Loaded (~45–75 MB)",
+        "local_ram_idle" => "Not loaded (0 MB) · preloads while recording",
+        "local_unload_now_btn" => "Unload now",
+        "local_search_placeholder" => "Search language packs (e.g. de, polish, ja)…",
+        "local_other_packs_title" => "More language packs",
+        "local_recommended" => "Recommended",
+        "local_download_btn" => "Download",
+        "local_update_btn" => "Update",
+        "local_installed_badge" => "Installed",
+        "local_remove_tip" => "Remove language pack",
+        "local_cancel_tip" => "Cancel download",
+        "local_download_failed" => "Download failed",
         "group_audio" => "Audio & Timing",
         "dictation_lang_row" => "Dictation Language",
         "lang_auto" => "Auto-detect",
@@ -189,7 +237,7 @@ fn tr_en(key: &'static str) -> &'static str {
         "theme_dark" => "Dark",
         "theme_light" => "Light",
         "about_desc" => {
-            "Instant RAM-only voice dictation for GNOME Wayland powered by Groq Whisper & Gemini Transcribe."
+            "Instant RAM-only voice dictation for GNOME Wayland powered by Groq Whisper, Gemini Transcribe & Local TinyASR."
         }
         "about_credits" => "Created by Alex & Eva with love and hot tea 🍵✨",
         "about_checking" => "Checking for updates…",
@@ -251,6 +299,9 @@ fn tr_ru(key: &'static str) -> &'static str {
         "missing_api_key" => "API-ключ не настроен",
         "missing_api_key_groq" => "API-ключ Groq не настроен",
         "missing_api_key_gemini" => "API-ключ Gemini не настроен",
+        "missing_local_model" => {
+            "Локальный языковой пакет TinyASR не установлен. Скачайте его в настройках."
+        }
         "save_wav_title" => "Сохранить аудиозапись",
         "saved_wav" => "Аудио сохранено на диск",
         "warning_auto_stop" => "Автостоп через",
@@ -274,8 +325,12 @@ fn tr_ru(key: &'static str) -> &'static str {
         "page_appearance" => "Внешний вид",
         "group_provider" => "Активный провайдер",
         "provider_row" => "Провайдер расшифровки",
-        "provider_groq_desc" => "Groq Whisper — сверхбыстрое распознавание речи",
-        "provider_gemini_desc" => "Gemini Transcribe 1 — умное форматирование и микс языков",
+        "provider_groq_desc" => "Облачный Whisper",
+        "provider_gemini_desc" => "Облако · умное форматирование",
+        "provider_local_desc" => "Офлайн · без API-ключа",
+        "group_cloud_providers" => "Облачные провайдеры",
+        "provider_status_configured" => "Настроен",
+        "provider_status_no_key" => "API-ключ не указан",
         "group_api" => "Groq API и модель",
         "api_key_row" => "API-ключ Groq",
         "api_key_hint" => {
@@ -300,15 +355,56 @@ fn tr_ru(key: &'static str) -> &'static str {
         }
         "gemini_mode_verbatim_desc" => "Дословная расшифровка речи без редактирования.",
         "group_prompt" => "Стиль-промпт и словарь",
-        "style_prompt_title" => "Редактируемый стиль-промпт пунктуации (Groq Whisper)",
+        "prompt_expander_title" => "Стиль-промпт пунктуации",
+        "prompt_summary_default" => "Groq Whisper · По умолчанию",
+        "prompt_summary_custom" => "Groq Whisper · Изменён",
         "style_prompt_hint" => {
             "Передаётся Groq Whisper как контекст для грамотной пунктуации, заглавных букв и переключения языков."
         }
         "reset_prompt" => "Сбросить на базовый",
-        "vocab_title" => "Пользовательский словарь (через запятую или с новой строки)",
+        "vocab_expander_title" => "Пользовательский словарь",
+        "vocab_summary_empty" => "Пусто · Общий для всех провайдеров",
+        "vocab_summary_shared" => "Общий для всех провайдеров",
+        "vocab_term_singular" => "термин",
+        "vocab_term_plural" => "терминов",
         "vocab_hint" => {
-            "Общий для обоих провайдеров: добавляется в промпт Groq Whisper и передаётся нативно в Gemini Transcribe (до 1 000 терминов)."
+            "Через запятую или с новой строки. Добавляется в промпт Groq Whisper, передаётся нативно в Gemini Transcribe (до 1 000 терминов) и используется для context biasing в TinyASR."
         }
+        "group_local" => "Локальный (TinyASR)",
+        "local_status_row" => "Установленные модели",
+        "local_status_empty" => "Языковые пакеты не установлены",
+        "local_packs_singular" => "пакет",
+        "local_packs_plural" => "пакетов",
+        "local_check_updates_btn" => "Проверить обновления",
+        "local_checking_updates" => "Проверка…",
+        "local_models_uptodate" => "Модели актуальны",
+        "local_updates_available_badge" => "Доступны обновления моделей",
+        "local_app_update_required" => "Обновите GnomeASR для новых моделей",
+        "local_check_updates_failed" => "Не удалось проверить обновления моделей",
+        "local_auto_check_row" => "Проверять обновления моделей при старте",
+        "local_auto_check_desc" => {
+            "Тихая проверка раз в сутки с бейджиком в окне (без уведомлений GNOME)."
+        }
+        "local_unload_row" => "Выгружать модель из RAM",
+        "local_unload_desc" => "Авто-выгрузка при простое",
+        "local_unload_immediately" => "Сразу",
+        "local_unload_1m" => "Через 1 мин",
+        "local_unload_5m" => "Через 5 мин",
+        "local_unload_15m" => "Через 15 мин",
+        "local_unload_never" => "Никогда",
+        "local_ram_row" => "Модель в RAM",
+        "local_ram_loaded" => "Загружена (~45–75 МБ)",
+        "local_ram_idle" => "Не загружена (0 МБ) · прогревается при записи",
+        "local_unload_now_btn" => "Выгрузить",
+        "local_search_placeholder" => "Поиск языковых пакетов (напр. de, polish, ja)…",
+        "local_other_packs_title" => "Другие языковые пакеты",
+        "local_recommended" => "Рекомендуемый",
+        "local_download_btn" => "Скачать",
+        "local_update_btn" => "Обновить",
+        "local_installed_badge" => "Установлен",
+        "local_remove_tip" => "Удалить языковой пакет",
+        "local_cancel_tip" => "Отменить загрузку",
+        "local_download_failed" => "Ошибка загрузки",
         "group_audio" => "Звук и таймер",
         "dictation_lang_row" => "Язык диктовки",
         "lang_auto" => "Автоопределение",
@@ -374,7 +470,7 @@ fn tr_ru(key: &'static str) -> &'static str {
         "theme_dark" => "Тёмная",
         "theme_light" => "Светлая",
         "about_desc" => {
-            "Мгновенная голосовая диктовка только в RAM для GNOME Wayland на базе Groq Whisper и Gemini Transcribe."
+            "Мгновенная голосовая диктовка только в RAM для GNOME Wayland на базе Groq Whisper, Gemini Transcribe и Local TinyASR."
         }
         "about_credits" => "Создано Алексом и Эвой с любовью и горячим чаем 🍵✨",
         "about_checking" => "Проверка обновлений…",
@@ -438,6 +534,9 @@ fn tr_uk(key: &'static str) -> &'static str {
         "missing_api_key" => "API-ключ не налаштований",
         "missing_api_key_groq" => "API-ключ Groq не налаштований",
         "missing_api_key_gemini" => "API-ключ Gemini не налаштований",
+        "missing_local_model" => {
+            "Локальний мовний пакет TinyASR не встановлено. Завантажте його в налаштуваннях."
+        }
         "save_wav_title" => "Зберегти аудіозапис",
         "saved_wav" => "Аудіо збережено на диск",
         "warning_auto_stop" => "Автостоп через",
@@ -461,8 +560,12 @@ fn tr_uk(key: &'static str) -> &'static str {
         "page_appearance" => "Вигляд",
         "group_provider" => "Активний провайдер",
         "provider_row" => "Провайдер розшифрування",
-        "provider_groq_desc" => "Groq Whisper — надшвидке розпізнавання мовлення",
-        "provider_gemini_desc" => "Gemini Transcribe 1 — розумне форматування та мікс мов",
+        "provider_groq_desc" => "Хмарний Whisper",
+        "provider_gemini_desc" => "Хмара · розумне форматування",
+        "provider_local_desc" => "Офлайн · без API-ключа",
+        "group_cloud_providers" => "Хмарні провайдери",
+        "provider_status_configured" => "Налаштовано",
+        "provider_status_no_key" => "API-ключ не вказано",
         "group_api" => "Groq API та модель",
         "api_key_row" => "API-ключ Groq",
         "api_key_hint" => {
@@ -487,15 +590,56 @@ fn tr_uk(key: &'static str) -> &'static str {
         }
         "gemini_mode_verbatim_desc" => "Дослівне розшифрування мовлення без редагування.",
         "group_prompt" => "Стиль-промпт і словник",
-        "style_prompt_title" => "Редагований стиль-промпт пунктуації (Groq Whisper)",
+        "prompt_expander_title" => "Стиль-промпт пунктуації",
+        "prompt_summary_default" => "Groq Whisper · Типовий",
+        "prompt_summary_custom" => "Groq Whisper · Змінено",
         "style_prompt_hint" => {
             "Передається Groq Whisper як контекст для грамотної пунктуації, великих літер і перемикання мов."
         }
         "reset_prompt" => "Скинути до базового",
-        "vocab_title" => "Словник користувача (через кому або з нового рядка)",
+        "vocab_expander_title" => "Словник користувача",
+        "vocab_summary_empty" => "Порожньо · Спільний для всіх провайдерів",
+        "vocab_summary_shared" => "Спільний для всіх провайдерів",
+        "vocab_term_singular" => "термін",
+        "vocab_term_plural" => "термінів",
         "vocab_hint" => {
-            "Спільний для обох провайдерів: додається в промпт Groq Whisper та передається нативно в Gemini Transcribe (до 1 000 термінів)."
+            "Через кому або з нового рядка. Додається в промпт Groq Whisper, передається нативно в Gemini Transcribe (до 1 000 термінів) та використовується для context biasing у TinyASR."
         }
+        "group_local" => "Локальний (TinyASR)",
+        "local_status_row" => "Встановлені моделі",
+        "local_status_empty" => "Мовні пакети не встановлено",
+        "local_packs_singular" => "пакет",
+        "local_packs_plural" => "пакетів",
+        "local_check_updates_btn" => "Перевірити оновлення",
+        "local_checking_updates" => "Перевірка…",
+        "local_models_uptodate" => "Моделі актуальні",
+        "local_updates_available_badge" => "Доступні оновлення моделей",
+        "local_app_update_required" => "Оновіть GnomeASR для нових моделей",
+        "local_check_updates_failed" => "Не вдалося перевірити оновлення моделей",
+        "local_auto_check_row" => "Перевіряти оновлення моделей під час запуску",
+        "local_auto_check_desc" => {
+            "Тиха перевірка раз на добу з бейджем у вікні (без сповіщень GNOME)."
+        }
+        "local_unload_row" => "Вивантажувати модель із RAM",
+        "local_unload_desc" => "Авто-вивантаження під час простою",
+        "local_unload_immediately" => "Одразу",
+        "local_unload_1m" => "Через 1 хв",
+        "local_unload_5m" => "Через 5 хв",
+        "local_unload_15m" => "Через 15 хв",
+        "local_unload_never" => "Ніколи",
+        "local_ram_row" => "Модель у RAM",
+        "local_ram_loaded" => "Завантажена (~45–75 МБ)",
+        "local_ram_idle" => "Не завантажена (0 МБ) · прогрівається під час запису",
+        "local_unload_now_btn" => "Вивантажити",
+        "local_search_placeholder" => "Пошук мовних пакетів (напр. de, polish, ja)…",
+        "local_other_packs_title" => "Інші мовні пакети",
+        "local_recommended" => "Рекомендований",
+        "local_download_btn" => "Завантажити",
+        "local_update_btn" => "Оновити",
+        "local_installed_badge" => "Встановлено",
+        "local_remove_tip" => "Видалити мовний пакет",
+        "local_cancel_tip" => "Скасувати завантаження",
+        "local_download_failed" => "Помилка завантаження",
         "group_audio" => "Звук і таймер",
         "dictation_lang_row" => "Мова диктування",
         "lang_auto" => "Автовизначення",
@@ -559,7 +703,7 @@ fn tr_uk(key: &'static str) -> &'static str {
         "theme_dark" => "Темна",
         "theme_light" => "Світла",
         "about_desc" => {
-            "Миттєве голосове диктування лише в RAM для GNOME Wayland на базі Groq Whisper та Gemini Transcribe."
+            "Миттєве голосове диктування лише в RAM для GNOME Wayland на базі Groq Whisper, Gemini Transcribe та Local TinyASR."
         }
         "about_credits" => "Створено Алексом та Евою з любов'ю та гарячим чаєм 🍵✨",
         "about_checking" => "Перевірка оновлень…",

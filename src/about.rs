@@ -361,7 +361,7 @@ pub fn show_about_dialog(parent: &adw::ApplicationWindow, ui_lang: UiLanguage) {
     content_box.append(
         &Label::builder()
             .label(format!(
-                "{}\n© 2026 OleksiyM · MIT License",
+                "{}\n© 2026 OleksiyM · GPL-3.0-or-later",
                 tr(ui_lang, "about_credits")
             ))
             .justify(Justification::Center)

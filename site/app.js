@@ -15,8 +15,8 @@
   const weights = [0.28, 0.52, 0.78, 1.0, 0.72, 1.0, 0.78, 0.52, 0.28];
   const samples = [
     '“GnomeASR captured 16 kHz PCM in RAM, transcribed via Gemini Transcribe 1 Smart mode, and delivered it over Wayland!”',
-    '«Привет! Никаких временных файлов на диске — звук улетел в Groq Whisper Large V3 Turbo и сразу вставился в редактор.»',
-    '«Привіт! Натискаєш Super + Z на будь-якій розкладці, а при потребі в один клік переганяєш звук із RAM через Gemini Smart.»'
+    '«Привет! Полностью офлайн на Local TinyASR — ноль запросов в облако, пунктуация, абзацы и автовыгрузка из RAM.»',
+    '«Привіт! Натискаєш Super + Z на будь-якій розкладці, а при потребі в один клік переганяєш звук із RAM через Whisper Turbo чи Gemini Smart.»'
   ];
 
   let active = false;

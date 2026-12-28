@@ -18,6 +18,7 @@ pub enum Provider {
     #[default]
     Groq,
     Gemini,
+    Local,
 }
 
 impl Provider {
@@ -25,11 +26,45 @@ impl Provider {
         match self {
             Self::Groq => "Groq",
             Self::Gemini => "Gemini",
+            Self::Local => "Local (TinyASR)",
         }
     }
 
     pub fn all() -> &'static [Self] {
-        &[Self::Groq, Self::Gemini]
+        &[Self::Groq, Self::Gemini, Self::Local]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalUnloadMode {
+    Immediately,
+    After1Min,
+    #[default]
+    After5Min,
+    After15Min,
+    Never,
+}
+
+impl LocalUnloadMode {
+    pub fn as_duration(self) -> Option<std::time::Duration> {
+        match self {
+            Self::Immediately => Some(std::time::Duration::ZERO),
+            Self::After1Min => Some(std::time::Duration::from_secs(60)),
+            Self::After5Min => Some(std::time::Duration::from_secs(300)),
+            Self::After15Min => Some(std::time::Duration::from_secs(900)),
+            Self::Never => None,
+        }
+    }
+
+    pub fn all() -> &'static [Self] {
+        &[
+            Self::Immediately,
+            Self::After1Min,
+            Self::After5Min,
+            Self::After15Min,
+            Self::Never,
+        ]
     }
 }
 
@@ -91,6 +126,7 @@ impl GeminiMode {
 pub enum TranscriptionTarget {
     Groq(WhisperModel),
     Gemini(GeminiModel, GeminiMode),
+    Local,
 }
 
 impl TranscriptionTarget {
@@ -98,6 +134,7 @@ impl TranscriptionTarget {
         match self {
             Self::Groq(_) => Provider::Groq,
             Self::Gemini(_, _) => Provider::Gemini,
+            Self::Local => Provider::Local,
         }
     }
 
@@ -107,6 +144,7 @@ impl TranscriptionTarget {
             Self::Groq(WhisperModel::WhisperLargeV3) => "Whisper Large V3",
             Self::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Smart) => "Gemini Smart",
             Self::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Verbatim) => "Gemini Verbatim",
+            Self::Local => "TinyASR Local",
         }
     }
 
@@ -120,6 +158,7 @@ impl TranscriptionTarget {
             Self::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Verbatim) => {
                 "Gemini Transcribe 1 (Verbatim)"
             }
+            Self::Local => "Local (TinyASR)",
         }
     }
 
@@ -129,14 +168,18 @@ impl TranscriptionTarget {
             Self::Groq(WhisperModel::WhisperLargeV3),
             Self::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Smart),
             Self::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Verbatim),
+            Self::Local,
         ]
     }
 
-    pub fn available_for(keys: &ApiKeys) -> Vec<Self> {
+    pub fn available_for(keys: &ApiKeys, local_ready: bool) -> Vec<Self> {
         Self::all()
             .iter()
             .copied()
-            .filter(|t| keys.has_key(t.provider()))
+            .filter(|t| match t.provider() {
+                Provider::Local => local_ready,
+                p => keys.has_key(p),
+            })
             .collect()
     }
 }
@@ -296,6 +339,9 @@ pub struct Config {
     pub style_prompt: String,
     pub custom_vocabulary: String,
     pub portal_restore_token: String,
+    pub local_unload_mode: LocalUnloadMode,
+    pub local_check_model_updates: bool,
+    pub local_last_update_check_ts: u64,
 }
 
 impl Default for Config {
@@ -318,6 +364,9 @@ impl Default for Config {
             style_prompt: DEFAULT_STYLE_PROMPT.to_string(),
             custom_vocabulary: String::new(),
             portal_restore_token: String::new(),
+            local_unload_mode: LocalUnloadMode::default(),
+            local_check_model_updates: true,
+            local_last_update_check_ts: 0,
         }
     }
 }
@@ -379,6 +428,7 @@ impl Config {
         match self.provider {
             Provider::Groq => TranscriptionTarget::Groq(self.model),
             Provider::Gemini => TranscriptionTarget::Gemini(self.gemini_model, self.gemini_mode),
+            Provider::Local => TranscriptionTarget::Local,
         }
     }
 
@@ -392,6 +442,9 @@ impl Config {
                 self.provider = Provider::Gemini;
                 self.gemini_model = model;
                 self.gemini_mode = mode;
+            }
+            TranscriptionTarget::Local => {
+                self.provider = Provider::Local;
             }
         }
     }
@@ -465,11 +518,15 @@ impl ApiKeys {
         match provider {
             Provider::Groq => &self.groq,
             Provider::Gemini => &self.gemini,
+            Provider::Local => "",
         }
     }
 
     pub fn has_key(&self, provider: Provider) -> bool {
-        !self.for_provider(provider).trim().is_empty()
+        match provider {
+            Provider::Local => false,
+            _ => !self.for_provider(provider).trim().is_empty(),
+        }
     }
 
     pub fn has_any(&self) -> bool {
@@ -480,6 +537,7 @@ impl ApiKeys {
         match provider {
             Provider::Groq => self.groq = value,
             Provider::Gemini => self.gemini = value,
+            Provider::Local => {}
         }
     }
 }
@@ -490,17 +548,19 @@ impl SecretStore {
     const ATTR_APP: &'static str = "application";
     const ATTR_KEY: &'static str = "key";
 
-    fn keyring_attr_val(provider: Provider) -> &'static str {
+    fn keyring_attr_val(provider: Provider) -> Option<&'static str> {
         match provider {
-            Provider::Groq => "groq_api_key",
-            Provider::Gemini => "gemini_api_key",
+            Provider::Groq => Some("groq_api_key"),
+            Provider::Gemini => Some("gemini_api_key"),
+            Provider::Local => None,
         }
     }
 
-    fn keyring_label(provider: Provider) -> &'static str {
+    fn keyring_label(provider: Provider) -> Option<&'static str> {
         match provider {
-            Provider::Groq => "GnomeASR Groq API Key",
-            Provider::Gemini => "GnomeASR Gemini API Key",
+            Provider::Groq => Some("GnomeASR Groq API Key"),
+            Provider::Gemini => Some("GnomeASR Gemini API Key"),
+            Provider::Local => None,
         }
     }
 
@@ -512,6 +572,7 @@ impl SecretStore {
         let filename = match provider {
             Provider::Groq => "api_key",
             Provider::Gemini => "gemini_api_key",
+            Provider::Local => "unused_local_key",
         };
         Config::config_dir().join(filename)
     }
@@ -525,6 +586,9 @@ impl SecretStore {
     }
 
     pub fn load_provider_key(provider: Provider) -> String {
+        if provider == Provider::Local {
+            return String::new();
+        }
         if let Some(secret) = Self::load_from_keyring(provider)
             && !secret.trim().is_empty()
         {
@@ -537,6 +601,9 @@ impl SecretStore {
     }
 
     pub fn save_provider_key(provider: Provider, key: &str) -> Result<(), String> {
+        if provider == Provider::Local {
+            return Ok(());
+        }
         let trimmed = key.trim();
         let fallback = Self::fallback_path_for(provider);
         if trimmed.is_empty() {
@@ -558,14 +625,9 @@ impl SecretStore {
     }
 
     fn load_from_keyring(provider: Provider) -> Option<String> {
+        let attr_val = Self::keyring_attr_val(provider)?;
         let output = Command::new("secret-tool")
-            .args([
-                "lookup",
-                Self::ATTR_APP,
-                APP_ID,
-                Self::ATTR_KEY,
-                Self::keyring_attr_val(provider),
-            ])
+            .args(["lookup", Self::ATTR_APP, APP_ID, Self::ATTR_KEY, attr_val])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
@@ -577,7 +639,13 @@ impl SecretStore {
     }
 
     fn store_in_keyring(provider: Provider, secret: &str) -> bool {
-        let label_arg = format!("--label={}", Self::keyring_label(provider));
+        let (Some(label), Some(attr_val)) = (
+            Self::keyring_label(provider),
+            Self::keyring_attr_val(provider),
+        ) else {
+            return false;
+        };
+        let label_arg = format!("--label={label}");
         let Ok(mut child) = Command::new("secret-tool")
             .args([
                 "store",
@@ -585,7 +653,7 @@ impl SecretStore {
                 Self::ATTR_APP,
                 APP_ID,
                 Self::ATTR_KEY,
-                Self::keyring_attr_val(provider),
+                attr_val,
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -602,14 +670,11 @@ impl SecretStore {
     }
 
     fn clear_keyring(provider: Provider) -> bool {
+        let Some(attr_val) = Self::keyring_attr_val(provider) else {
+            return false;
+        };
         Command::new("secret-tool")
-            .args([
-                "clear",
-                Self::ATTR_APP,
-                APP_ID,
-                Self::ATTR_KEY,
-                Self::keyring_attr_val(provider),
-            ])
+            .args(["clear", Self::ATTR_APP, APP_ID, Self::ATTR_KEY, attr_val])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -654,6 +719,9 @@ mod tests {
             style_prompt: "Custom prompt".to_string(),
             custom_vocabulary: "GnomeASR, PipeWire, Groq".to_string(),
             portal_restore_token: "tok-123".to_string(),
+            local_unload_mode: LocalUnloadMode::After1Min,
+            local_check_model_updates: false,
+            local_last_update_check_ts: 1_700_000_000,
         };
 
         original.save_to_path(&path).expect("save config");
@@ -678,6 +746,9 @@ mod tests {
         assert_eq!(loaded.style_prompt, "Custom prompt");
         assert_eq!(loaded.custom_vocabulary, "GnomeASR, PipeWire, Groq");
         assert_eq!(loaded.portal_restore_token, "tok-123");
+        assert_eq!(loaded.local_unload_mode, LocalUnloadMode::After1Min);
+        assert!(!loaded.local_check_model_updates);
+        assert_eq!(loaded.local_last_update_check_ts, 1_700_000_000);
 
         // Partial TOML should cleanly fall back to defaults including DEFAULT_STYLE_PROMPT.
         fs::write(&path, "temperature = 9.0\nmax_recording_secs = 42\n").expect("write partial");
@@ -691,6 +762,9 @@ mod tests {
         assert_eq!(sanitized.model, WhisperModel::WhisperLargeV3Turbo);
         assert_eq!(sanitized.paste_backend, PasteBackend::Auto);
         assert_eq!(sanitized.paste_shortcut, PasteShortcut::Auto);
+        assert_eq!(sanitized.local_unload_mode, LocalUnloadMode::After5Min);
+        assert!(sanitized.local_check_model_updates);
+        assert_eq!(sanitized.local_last_update_check_ts, 0);
 
         // Unmodified legacy v1 prompt should auto-migrate to the clean EN+RU prompt.
         let legacy_toml = format!("style_prompt = {:?}\n", LEGACY_STYLE_PROMPT_V1);
@@ -743,13 +817,35 @@ mod tests {
             groq: String::new(),
             gemini: "AIza-test".to_string(),
         };
-        let avail = TranscriptionTarget::available_for(&keys_only_gemini);
+        let avail = TranscriptionTarget::available_for(&keys_only_gemini, false);
         assert_eq!(
             avail,
             vec![
                 TranscriptionTarget::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Smart),
                 TranscriptionTarget::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Verbatim),
             ]
+        );
+        let avail_with_local = TranscriptionTarget::available_for(&keys_only_gemini, true);
+        assert_eq!(
+            avail_with_local,
+            vec![
+                TranscriptionTarget::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Smart),
+                TranscriptionTarget::Gemini(GeminiModel::GeminiTranscribe1, GeminiMode::Verbatim),
+                TranscriptionTarget::Local,
+            ]
+        );
+
+        cfg.apply_target(TranscriptionTarget::Local);
+        assert_eq!(cfg.provider, Provider::Local);
+        assert_eq!(cfg.active_target(), TranscriptionTarget::Local);
+        assert_eq!(
+            LocalUnloadMode::Immediately.as_duration(),
+            Some(std::time::Duration::ZERO)
+        );
+        assert_eq!(LocalUnloadMode::Never.as_duration(), None);
+        assert_eq!(
+            LocalUnloadMode::After5Min.as_duration(),
+            Some(std::time::Duration::from_secs(300))
         );
     }
 }

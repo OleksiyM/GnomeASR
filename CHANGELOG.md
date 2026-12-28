@@ -2,6 +2,24 @@
 
 All notable changes to **GnomeASR** will be documented in this file.
 
+## [1.4.0] — 2026-12-28
+
+### Added
+- **100% Offline Local (`TinyASR`) provider**:
+  - Quantized INT4 speech recognition with zero API keys required, powered by the vendored zero-dependency `tinyasr` crate (`vendor/tinyasr`, API v10).
+  - On-demand model manager with **37 downloadable language packs covering 75 languages** (plus shared `silero_vad.onnx`, `tinylid.bin`, and `tinypar.tpar` core files) fetched from HuggingFace with GitHub mirror fallback and uncompressed **SHA-256 verification**.
+  - **Smart local runtime**: `tinylid` spoken language auto-detection across all installed packs in `Auto` mode, Silero VAD filtering, `tinypar` automatic paragraph formatting, and `Custom Vocabulary` context biasing (`set_context_phrases`).
+  - **Background preload & configurable RAM auto-unload**: preloads the model while recording so post-stop transcription starts immediately; choose `Immediately`, `After 1 min`, `After 5 min` (default), `After 15 min`, or `Never`, plus a live RAM status row with manual **Unload now**.
+  - **Silent model update checks**: `models-manifest.json` checked silently once per day on startup (configurable) and on demand in Settings, showing subtle HUD/Settings badges without GNOME desktop notifications and distinguishing compatible weight updates from format upgrades requiring a newer `GnomeASR`.
+
+### Changed
+- **Redesigned `Providers & Prompt` Settings**:
+  - Consolidated `Groq Whisper` and `Gemini Transcribe` into a compact collapsible **Cloud Providers** group with live configuration status subtitles (`Configured · …` / `API key not set`).
+  - Converted `Custom Vocabulary` (with live shared term count) and `Style & Punctuation Prompt` (with `Default` / `Customized` status and conditional `Reset to default`) into clean collapsible Libadwaita cards.
+  - Shortened `ComboRow` subtitles across `EN / RU / UK` so selected values never clip; fixed the pack manager ordering and dynamic expander pack count.
+- Updated `README.md`, desktop metadata, `site/`, `pages.yml` (publishes `models-manifest.json` to GitHub Pages), `uninstall.sh` messages, and `EN / RU / UK` translations.
+- Relicensed from MIT to **GPL-3.0-or-later** for compliance with `tinyasr`.
+
 ## [1.3.0] — 2026-12-20
 
 ### Added

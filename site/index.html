@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GnomeASR — Instant RAM-Only Voice Dictation &amp; Editing for GNOME Wayland</title>
-  <meta name="description" content="Native Rust + GTK4 voice dictation & voice editing for GNOME Wayland powered by Groq Whisper & Gemini Transcribe 1. 100% RAM audio pipeline, standalone Voice Editor with version history & split compare, live model switching, and silent GNOME Helper or Wayland portal auto-paste.">
+  <meta name="description" content="Native Rust + GTK4 voice dictation & voice editing for GNOME Wayland powered by Groq Whisper, Gemini Transcribe 1 & 100% offline Local TinyASR. 100% RAM audio pipeline, 75 offline languages, standalone Voice Editor with version history & split compare, live model switching, and silent GNOME Helper or Wayland portal auto-paste.">
   <meta name="author" content="Alex & Eva">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://oleksiym.github.io/GnomeASR/">
   <meta property="og:title" content="GnomeASR — Voice Dictation &amp; Editing for GNOME Wayland">
-  <meta property="og:description" content="Zero temporary files on disk. Fast Groq Whisper & Gemini Transcribe 1 dictation, standalone Voice Editor with RAM version history & split compare, and silent GNOME Helper or Wayland portal auto-paste.">
+  <meta property="og:description" content="Zero temporary files on disk. 100% offline Local TinyASR (75 languages), Groq Whisper & Gemini Transcribe 1 dictation, standalone Voice Editor with RAM version history & split compare, and silent GNOME Helper or Wayland portal auto-paste.">
   <meta property="og:image" content="https://oleksiym.github.io/GnomeASR/assets/icon.svg">
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="stylesheet" href="style.css">
@@ -39,7 +39,7 @@
         <h1>Speak once.<br><span class="gradient-text">Paste anywhere.</span></h1>
         <p class="lead">
           Native voice dictation and voice editing built from the ground up for GNOME on Wayland.
-          Streams 16&nbsp;kHz audio strictly in RAM, transcribes with <strong>Groq Whisper</strong> or <strong>Gemini Transcribe 1</strong> (<code>Smart</code> &amp; <code>Verbatim</code>),
+          Streams 16&nbsp;kHz audio strictly in RAM, transcribes with <strong>100% offline Local TinyASR</strong> (75 languages, zero API keys), <strong>Groq Whisper</strong>, or <strong>Gemini Transcribe 1</strong> (<code>Smart</code> &amp; <code>Verbatim</code>),
           and delivers text straight to your active window — or refine any text by voice in the standalone <strong>Voice Editor</strong>.
         </p>
 
@@ -50,8 +50,9 @@
 
         <ul class="hero-specs" aria-label="Highlights">
           <li>RAM-only audio</li>
-          <li>Voice Editor</li>
+          <li>Offline TinyASR</li>
           <li>Groq &amp; Gemini</li>
+          <li>Voice Editor</li>
           <li>Native Wayland</li>
         </ul>
       </div>
@@ -94,7 +95,7 @@
             </label>
             <span class="model-status">
               <span class="dot-ok" aria-hidden="true">●</span>
-              Gemini Smart · Whisper Turbo ▾
+              TinyASR Local · Gemini Smart ▾
             </span>
           </div>
 
@@ -123,9 +124,9 @@
         </article>
 
         <article class="card">
-          <div class="card-tag">Dual Providers</div>
-          <h3>Groq Whisper &amp; Gemini Transcribe 1</h3>
-          <p>Choose <code>whisper-large-v3-turbo</code> / <code>whisper-large-v3</code> (style prompt &amp; temperature) or <code>gemini-transcribe-1</code> (<code>Smart</code> &amp; <code>Verbatim</code>, <code>store: false</code>) with a shared custom vocabulary (up to 1,000 terms) and live HUD switching — even while recording.</p>
+          <div class="card-tag">Three Providers</div>
+          <h3>Groq, Gemini &amp; Local TinyASR</h3>
+          <p>Go <strong>100% offline</strong> with quantized INT4 <strong>TinyASR</strong> (37 packs, 75 languages, zero API keys, <code>tinylid</code> auto-detect, SHA-256 verified mirrors, background preload &amp; RAM auto-unload) — or switch live to <strong>Groq Whisper</strong> and <strong>Gemini Transcribe 1</strong> (<code>Smart</code> &amp; <code>Verbatim</code>, <code>store: false</code>) with one shared custom vocabulary.</p>
         </article>
 
         <article class="card">
@@ -173,8 +174,8 @@
         </div>
         <div class="flow-step">
           <span class="step-num">03</span>
-          <h4>Groq or Gemini API</h4>
-          <p><code>libsoup3</code> sends in-memory WAV to Groq Whisper or Gemini Transcribe 1 (<code>store: false</code>) with your vocabulary and language hints over HTTPS.</p>
+          <h4>Local TinyASR or Cloud API</h4>
+          <p>Run 100% on-device INT4 <strong>TinyASR</strong> inference (with RAM auto-unload) or send in-memory WAV via <code>libsoup3</code> to Groq Whisper / Gemini Transcribe 1 (<code>store: false</code>).</p>
         </div>
         <div class="flow-step">
           <span class="step-num">04</span>
@@ -217,7 +218,7 @@ cargo build --release --locked</code></pre>
   </main>
 
   <footer class="footer">
-    <p>GnomeASR · Built with Rust, GTK4 &amp; Libadwaita by Alex &amp; Eva · <a href="https://github.com/OleksiyM/GnomeASR/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></p>
+    <p>GnomeASR · Built with Rust, GTK4 &amp; Libadwaita by Alex &amp; Eva · <a href="https://github.com/OleksiyM/GnomeASR/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0-or-later</a></p>
   </footer>
 </body>
 </html>

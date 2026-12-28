@@ -5,6 +5,7 @@ pub mod editor;
 pub mod gemini;
 pub mod groq;
 pub mod i18n;
+pub mod local;
 pub mod paste;
 pub mod settings;
 pub mod shortcuts;

@@ -1,8 +1,10 @@
 use crate::config::{
     APP_ID, ApiKeys, Config, DEFAULT_STYLE_PROMPT, DictationLanguage, GeminiMode, GeminiModel,
-    PasteBackend, PasteShortcut, Provider, SecretStore, ThemePreference, UiLanguage, WhisperModel,
+    LocalUnloadMode, PasteBackend, PasteShortcut, Provider, SecretStore, ThemePreference,
+    UiLanguage, WhisperModel,
 };
 use crate::i18n::tr;
+use crate::local::{self, DownloadProgress, ModelUpdateSummary, PackSpec};
 use crate::paste::{self, PortalPaster};
 use crate::shortcuts::{
     ShortcutSyncState, format_binding_display, is_preset_binding, normalize_captured_shortcut,
@@ -10,13 +12,16 @@ use crate::shortcuts::{
 };
 use adw::prelude::*;
 use gtk::{
-    Align, Box as GtkBox, Button, EventControllerKey, Frame, Image, Label, ListBox, ListBoxRow,
-    Orientation, PolicyType, PropagationPhase, ScrolledWindow, Stack, StackTransitionType,
-    StringList, TextView, WrapMode, gdk, glib,
+    Align, Box as GtkBox, Button, EventControllerKey, Image, Label, ListBox, ListBoxRow,
+    Orientation, PolicyType, ProgressBar, PropagationPhase, ScrolledWindow, SearchEntry, Stack,
+    StackTransitionType, StringList, TextView, WrapMode, gdk, gio, glib,
 };
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::fs;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 const DURATIONS: [u32; 5] = [60, 120, 180, 300, 600];
 const TEMPERATURES: [f32; 6] = [0.0, 0.1, 0.2, 0.3, 0.5, 0.7];
@@ -29,6 +34,7 @@ thread_local! {
 pub struct SettingsCallbacks {
     pub on_config_changed: Rc<dyn Fn()>,
     pub on_api_key_changed: Rc<dyn Fn()>,
+    pub on_local_models_changed: Rc<dyn Fn()>,
     pub on_apply_theme: Rc<dyn Fn(ThemePreference)>,
 }
 
@@ -37,9 +43,18 @@ pub fn show_settings_dialog(
     config: Rc<RefCell<Config>>,
     api_keys: Rc<RefCell<ApiKeys>>,
     paster: Rc<PortalPaster>,
+    model_updates: Rc<RefCell<ModelUpdateSummary>>,
     callbacks: SettingsCallbacks,
 ) {
-    show_settings_window_at(parent, config, api_keys, paster, callbacks, None);
+    show_settings_window_at(
+        parent,
+        config,
+        api_keys,
+        paster,
+        model_updates,
+        callbacks,
+        None,
+    );
 }
 
 fn show_settings_window_at(
@@ -47,6 +62,7 @@ fn show_settings_window_at(
     config: Rc<RefCell<Config>>,
     api_keys: Rc<RefCell<ApiKeys>>,
     paster: Rc<PortalPaster>,
+    model_updates: Rc<RefCell<ModelUpdateSummary>>,
     callbacks: SettingsCallbacks,
     initial_section: Option<&'static str>,
 ) {
@@ -94,6 +110,7 @@ fn show_settings_window_at(
     let provider_list = StringList::new(&[
         Provider::Groq.display_name(),
         Provider::Gemini.display_name(),
+        Provider::Local.display_name(),
     ]);
     let initial_provider = config.borrow().provider;
     let provider_row = adw::ComboRow::builder()
@@ -102,40 +119,43 @@ fn show_settings_window_at(
         .selected(match initial_provider {
             Provider::Groq => 0,
             Provider::Gemini => 1,
+            Provider::Local => 2,
         })
         .subtitle(match initial_provider {
             Provider::Groq => tr(lang, "provider_groq_desc"),
             Provider::Gemini => tr(lang, "provider_gemini_desc"),
+            Provider::Local => tr(lang, "provider_local_desc"),
         })
+        .subtitle_lines(2)
         .use_markup(false)
         .build();
-    {
-        let cfg_cell = config.clone();
-        let cb = callbacks.on_config_changed.clone();
-        provider_row.connect_selected_notify(move |row| {
-            let chosen = if row.selected() == 1 {
-                Provider::Gemini
-            } else {
-                Provider::Groq
-            };
-            let ui_lang = {
-                let mut cfg = cfg_cell.borrow_mut();
-                cfg.provider = chosen;
-                let _ = cfg.save();
-                cfg.ui_language
-            };
-            row.set_subtitle(match chosen {
-                Provider::Groq => tr(ui_lang, "provider_groq_desc"),
-                Provider::Gemini => tr(ui_lang, "provider_gemini_desc"),
-            });
-            cb();
-        });
-    }
     group_provider.add(&provider_row);
     page_providers.add(&group_provider);
 
-    let group_api = adw::PreferencesGroup::builder()
-        .title(glib::markup_escape_text(tr(lang, "group_api")))
+    let group_cloud = adw::PreferencesGroup::builder()
+        .title(glib::markup_escape_text(tr(lang, "group_cloud_providers")))
+        .build();
+
+    let groq_subtitle = |ui_lang: UiLanguage, has_key: bool, model: WhisperModel| -> String {
+        if has_key {
+            format!(
+                "{} · {}",
+                tr(ui_lang, "provider_status_configured"),
+                model.display_name()
+            )
+        } else {
+            tr(ui_lang, "provider_status_no_key").to_string()
+        }
+    };
+    let groq_expander = adw::ExpanderRow::builder()
+        .title("Groq Whisper")
+        .subtitle(groq_subtitle(
+            lang,
+            api_keys.borrow().has_key(Provider::Groq),
+            config.borrow().model,
+        ))
+        .expanded(initial_provider == Provider::Groq)
+        .use_markup(false)
         .build();
 
     let api_row = adw::PasswordEntryRow::builder()
@@ -145,26 +165,24 @@ fn show_settings_window_at(
         .build();
     {
         let api_keys_cell = api_keys.clone();
+        let cfg_cell = config.clone();
+        let exp_w = groq_expander.downgrade();
         let cb = callbacks.on_api_key_changed.clone();
         api_row.connect_changed(move |row| {
             let value = row.text().to_string();
+            let has_key = !value.trim().is_empty();
             api_keys_cell
                 .borrow_mut()
                 .set_for_provider(Provider::Groq, value.clone());
             let _ = SecretStore::save_provider_key(Provider::Groq, &value);
+            if let Some(exp) = exp_w.upgrade() {
+                let cfg = cfg_cell.borrow();
+                exp.set_subtitle(&groq_subtitle(cfg.ui_language, has_key, cfg.model));
+            }
             cb();
         });
     }
-    group_api.add(&api_row);
-
-    let api_hint = Label::builder()
-        .label(tr(lang, "api_key_hint"))
-        .css_classes(["dim-label", "caption"])
-        .xalign(0.0)
-        .wrap(true)
-        .margin_top(6)
-        .build();
-    group_api.add(&api_hint);
+    groq_expander.add_row(&api_row);
 
     let model_list = StringList::new(&[
         WhisperModel::WhisperLargeV3Turbo.display_name(),
@@ -185,6 +203,8 @@ fn show_settings_window_at(
         .build();
     {
         let cfg_cell = config.clone();
+        let api_keys_cell = api_keys.clone();
+        let exp_w = groq_expander.downgrade();
         let cb = callbacks.on_config_changed.clone();
         model_row.connect_selected_notify(move |row| {
             let model = if row.selected() == 1 {
@@ -202,10 +222,14 @@ fn show_settings_window_at(
                 WhisperModel::WhisperLargeV3Turbo => tr(ui_lang, "model_turbo_desc"),
                 WhisperModel::WhisperLargeV3 => tr(ui_lang, "model_v3_desc"),
             });
+            if let Some(exp) = exp_w.upgrade() {
+                let has_key = api_keys_cell.borrow().has_key(Provider::Groq);
+                exp.set_subtitle(&groq_subtitle(ui_lang, has_key, model));
+            }
             cb();
         });
     }
-    group_api.add(&model_row);
+    groq_expander.add_row(&model_row);
 
     let temp_labels: Vec<String> = TEMPERATURES.iter().map(|t| format!("{t:.1}")).collect();
     let temp_refs: Vec<&str> = temp_labels.iter().map(String::as_str).collect();
@@ -234,11 +258,50 @@ fn show_settings_window_at(
             cb();
         });
     }
-    group_api.add(&temp_row);
-    page_providers.add(&group_api);
+    groq_expander.add_row(&temp_row);
 
-    let group_gemini = adw::PreferencesGroup::builder()
-        .title(glib::markup_escape_text(tr(lang, "group_gemini")))
+    let api_hint = Label::builder()
+        .label(tr(lang, "api_key_hint"))
+        .css_classes(["dim-label", "caption"])
+        .xalign(0.0)
+        .wrap(true)
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    let api_hint_row = adw::PreferencesRow::builder()
+        .activatable(false)
+        .selectable(false)
+        .child(&api_hint)
+        .build();
+    groq_expander.add_row(&api_hint_row);
+    group_cloud.add(&groq_expander);
+
+    let gemini_subtitle = |ui_lang: UiLanguage, has_key: bool, mode: GeminiMode| -> String {
+        if has_key {
+            let mode_label = match mode {
+                GeminiMode::Smart => tr(ui_lang, "gemini_mode_smart"),
+                GeminiMode::Verbatim => tr(ui_lang, "gemini_mode_verbatim"),
+            };
+            format!(
+                "{} · {mode_label}",
+                tr(ui_lang, "provider_status_configured")
+            )
+        } else {
+            tr(ui_lang, "provider_status_no_key").to_string()
+        }
+    };
+    let initial_mode = config.borrow().gemini_mode;
+    let gemini_expander = adw::ExpanderRow::builder()
+        .title("Gemini Transcribe")
+        .subtitle(gemini_subtitle(
+            lang,
+            api_keys.borrow().has_key(Provider::Gemini),
+            initial_mode,
+        ))
+        .expanded(initial_provider == Provider::Gemini)
+        .use_markup(false)
         .build();
 
     let gemini_api_row = adw::PasswordEntryRow::builder()
@@ -248,26 +311,24 @@ fn show_settings_window_at(
         .build();
     {
         let api_keys_cell = api_keys.clone();
+        let cfg_cell = config.clone();
+        let exp_w = gemini_expander.downgrade();
         let cb = callbacks.on_api_key_changed.clone();
         gemini_api_row.connect_changed(move |row| {
             let value = row.text().to_string();
+            let has_key = !value.trim().is_empty();
             api_keys_cell
                 .borrow_mut()
                 .set_for_provider(Provider::Gemini, value.clone());
             let _ = SecretStore::save_provider_key(Provider::Gemini, &value);
+            if let Some(exp) = exp_w.upgrade() {
+                let cfg = cfg_cell.borrow();
+                exp.set_subtitle(&gemini_subtitle(cfg.ui_language, has_key, cfg.gemini_mode));
+            }
             cb();
         });
     }
-    group_gemini.add(&gemini_api_row);
-
-    let gemini_api_hint = Label::builder()
-        .label(tr(lang, "gemini_api_key_hint"))
-        .css_classes(["dim-label", "caption"])
-        .xalign(0.0)
-        .wrap(true)
-        .margin_top(6)
-        .build();
-    group_gemini.add(&gemini_api_hint);
+    gemini_expander.add_row(&gemini_api_row);
 
     let gemini_model_list = StringList::new(&[GeminiModel::GeminiTranscribe1.display_name()]);
     let gemini_model_row = adw::ComboRow::builder()
@@ -276,13 +337,12 @@ fn show_settings_window_at(
         .selected(0)
         .use_markup(false)
         .build();
-    group_gemini.add(&gemini_model_row);
+    gemini_expander.add_row(&gemini_model_row);
 
     let gemini_mode_list = StringList::new(&[
         tr(lang, "gemini_mode_smart"),
         tr(lang, "gemini_mode_verbatim"),
     ]);
-    let initial_mode = config.borrow().gemini_mode;
     let gemini_mode_row = adw::ComboRow::builder()
         .title(tr(lang, "gemini_mode_row"))
         .model(&gemini_mode_list)
@@ -298,6 +358,8 @@ fn show_settings_window_at(
         .build();
     {
         let cfg_cell = config.clone();
+        let api_keys_cell = api_keys.clone();
+        let exp_w = gemini_expander.downgrade();
         let cb = callbacks.on_config_changed.clone();
         gemini_mode_row.connect_selected_notify(move |row| {
             let mode = if row.selected() == 1 {
@@ -315,35 +377,179 @@ fn show_settings_window_at(
                 GeminiMode::Smart => tr(ui_lang, "gemini_mode_smart_desc"),
                 GeminiMode::Verbatim => tr(ui_lang, "gemini_mode_verbatim_desc"),
             });
+            if let Some(exp) = exp_w.upgrade() {
+                let has_key = api_keys_cell.borrow().has_key(Provider::Gemini);
+                exp.set_subtitle(&gemini_subtitle(ui_lang, has_key, mode));
+            }
             cb();
         });
     }
-    group_gemini.add(&gemini_mode_row);
-    page_providers.add(&group_gemini);
+    gemini_expander.add_row(&gemini_mode_row);
+
+    let gemini_api_hint = Label::builder()
+        .label(tr(lang, "gemini_api_key_hint"))
+        .css_classes(["dim-label", "caption"])
+        .xalign(0.0)
+        .wrap(true)
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    let gemini_hint_row = adw::PreferencesRow::builder()
+        .activatable(false)
+        .selectable(false)
+        .child(&gemini_api_hint)
+        .build();
+    gemini_expander.add_row(&gemini_hint_row);
+    group_cloud.add(&gemini_expander);
+
+    {
+        let cfg_cell = config.clone();
+        let groq_exp_w = groq_expander.downgrade();
+        let gemini_exp_w = gemini_expander.downgrade();
+        let cb = callbacks.on_config_changed.clone();
+        provider_row.connect_selected_notify(move |row| {
+            let chosen = match row.selected() {
+                1 => Provider::Gemini,
+                2 => Provider::Local,
+                _ => Provider::Groq,
+            };
+            let ui_lang = {
+                let mut cfg = cfg_cell.borrow_mut();
+                cfg.provider = chosen;
+                let _ = cfg.save();
+                cfg.ui_language
+            };
+            row.set_subtitle(match chosen {
+                Provider::Groq => tr(ui_lang, "provider_groq_desc"),
+                Provider::Gemini => tr(ui_lang, "provider_gemini_desc"),
+                Provider::Local => tr(ui_lang, "provider_local_desc"),
+            });
+            if let Some(exp) = groq_exp_w.upgrade() {
+                exp.set_expanded(chosen == Provider::Groq);
+            }
+            if let Some(exp) = gemini_exp_w.upgrade() {
+                exp.set_expanded(chosen == Provider::Gemini);
+            }
+            cb();
+        });
+    }
+
+    page_providers.add(&group_cloud);
+
+    let group_local = build_local_group(
+        lang,
+        config.clone(),
+        model_updates.clone(),
+        callbacks.clone(),
+    );
+    page_providers.add(&group_local);
 
     let group_prompt = adw::PreferencesGroup::builder()
         .title(glib::markup_escape_text(tr(lang, "group_prompt")))
         .build();
 
-    let prompt_header = GtkBox::builder()
-        .orientation(Orientation::Horizontal)
-        .spacing(8)
-        .margin_bottom(6)
+    let vocab_subtitle = |ui_lang: UiLanguage, raw: &str| -> String {
+        let count = crate::gemini::parse_custom_vocabulary(raw).len();
+        if count == 0 {
+            tr(ui_lang, "vocab_summary_empty").to_string()
+        } else {
+            let noun = tr(
+                ui_lang,
+                if count == 1 {
+                    "vocab_term_singular"
+                } else {
+                    "vocab_term_plural"
+                },
+            );
+            format!("{count} {noun} · {}", tr(ui_lang, "vocab_summary_shared"))
+        }
+    };
+    let vocab_expander = adw::ExpanderRow::builder()
+        .title(tr(lang, "vocab_expander_title"))
+        .subtitle(vocab_subtitle(lang, &config.borrow().custom_vocabulary))
+        .expanded(false)
+        .use_markup(false)
         .build();
-    prompt_header.append(
+
+    let vocab_view = TextView::builder()
+        .wrap_mode(WrapMode::WordChar)
+        .top_margin(8)
+        .bottom_margin(8)
+        .left_margin(10)
+        .right_margin(10)
+        .css_classes(["asr-transcript-view"])
+        .build();
+    vocab_view
+        .buffer()
+        .set_text(&config.borrow().custom_vocabulary);
+    {
+        let cfg_cell = config.clone();
+        let exp_w = vocab_expander.downgrade();
+        let cb = callbacks.on_config_changed.clone();
+        vocab_view.buffer().connect_changed(move |buf| {
+            let text = buf
+                .text(&buf.start_iter(), &buf.end_iter(), false)
+                .to_string();
+            let ui_lang = {
+                let mut cfg = cfg_cell.borrow_mut();
+                cfg.custom_vocabulary = text.clone();
+                let _ = cfg.save();
+                cfg.ui_language
+            };
+            if let Some(exp) = exp_w.upgrade() {
+                exp.set_subtitle(&vocab_subtitle(ui_lang, &text));
+            }
+            cb();
+        });
+    }
+    let vocab_scroll = ScrolledWindow::builder()
+        .min_content_height(72)
+        .max_content_height(120)
+        .overflow(gtk::Overflow::Hidden)
+        .css_classes(["asr-transcript-card"])
+        .child(&vocab_view)
+        .build();
+    let vocab_inner = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    vocab_inner.append(&vocab_scroll);
+    vocab_inner.append(
         &Label::builder()
-            .label(tr(lang, "style_prompt_title"))
-            .css_classes(["heading"])
-            .hexpand(true)
+            .label(tr(lang, "vocab_hint"))
+            .css_classes(["dim-label", "caption"])
             .xalign(0.0)
+            .wrap(true)
             .build(),
     );
-    let reset_prompt_btn = Button::builder()
-        .label(tr(lang, "reset_prompt"))
-        .css_classes(["flat"])
-        .valign(Align::Center)
+    let vocab_content_row = adw::PreferencesRow::builder()
+        .activatable(false)
+        .selectable(false)
+        .child(&vocab_inner)
         .build();
-    prompt_header.append(&reset_prompt_btn);
+    vocab_expander.add_row(&vocab_content_row);
+    group_prompt.add(&vocab_expander);
+
+    let prompt_subtitle = |ui_lang: UiLanguage, current: &str| -> &'static str {
+        if current.trim() == DEFAULT_STYLE_PROMPT.trim() {
+            tr(ui_lang, "prompt_summary_default")
+        } else {
+            tr(ui_lang, "prompt_summary_custom")
+        }
+    };
+    let initial_prompt = config.borrow().style_prompt.clone();
+    let prompt_expander = adw::ExpanderRow::builder()
+        .title(tr(lang, "prompt_expander_title"))
+        .subtitle(prompt_subtitle(lang, &initial_prompt))
+        .expanded(false)
+        .use_markup(false)
+        .build();
 
     let prompt_view = TextView::builder()
         .wrap_mode(WrapMode::WordChar)
@@ -351,9 +557,16 @@ fn show_settings_window_at(
         .bottom_margin(8)
         .left_margin(10)
         .right_margin(10)
+        .css_classes(["asr-transcript-view"])
         .build();
-    prompt_view.buffer().set_text(&config.borrow().style_prompt);
+    prompt_view.buffer().set_text(&initial_prompt);
 
+    let reset_prompt_btn = Button::builder()
+        .label(tr(lang, "reset_prompt"))
+        .css_classes(["pill"])
+        .valign(Align::Center)
+        .sensitive(initial_prompt.trim() != DEFAULT_STYLE_PROMPT.trim())
+        .build();
     {
         let buf = prompt_view.buffer();
         reset_prompt_btn.connect_clicked(move |_| {
@@ -362,100 +575,68 @@ fn show_settings_window_at(
     }
     {
         let cfg_cell = config.clone();
+        let exp_w = prompt_expander.downgrade();
+        let reset_w = reset_prompt_btn.downgrade();
         let cb = callbacks.on_config_changed.clone();
         prompt_view.buffer().connect_changed(move |buf| {
             let text = buf
                 .text(&buf.start_iter(), &buf.end_iter(), false)
                 .to_string();
-            {
+            let ui_lang = {
                 let mut cfg = cfg_cell.borrow_mut();
-                cfg.style_prompt = text;
+                cfg.style_prompt = text.clone();
                 let _ = cfg.save();
+                cfg.ui_language
+            };
+            if let Some(exp) = exp_w.upgrade() {
+                exp.set_subtitle(prompt_subtitle(ui_lang, &text));
+            }
+            if let Some(btn) = reset_w.upgrade() {
+                btn.set_sensitive(text.trim() != DEFAULT_STYLE_PROMPT.trim());
             }
             cb();
         });
     }
 
     let prompt_scroll = ScrolledWindow::builder()
-        .min_content_height(92)
-        .max_content_height(130)
+        .min_content_height(96)
+        .max_content_height(150)
+        .overflow(gtk::Overflow::Hidden)
+        .css_classes(["asr-transcript-card"])
         .child(&prompt_view)
         .build();
-    let prompt_frame = Frame::builder().child(&prompt_scroll).build();
-
-    let prompt_box = GtkBox::builder()
-        .orientation(Orientation::Vertical)
-        .spacing(4)
-        .margin_bottom(12)
+    let prompt_footer = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(8)
         .build();
-    prompt_box.append(&prompt_header);
-    prompt_box.append(&prompt_frame);
-    prompt_box.append(
+    prompt_footer.append(
         &Label::builder()
             .label(tr(lang, "style_prompt_hint"))
             .css_classes(["dim-label", "caption"])
+            .hexpand(true)
             .xalign(0.0)
             .wrap(true)
-            .margin_top(4)
             .build(),
     );
-    group_prompt.add(&prompt_box);
+    prompt_footer.append(&reset_prompt_btn);
 
-    let vocab_view = TextView::builder()
-        .wrap_mode(WrapMode::WordChar)
-        .top_margin(8)
-        .bottom_margin(8)
-        .left_margin(10)
-        .right_margin(10)
-        .build();
-    vocab_view
-        .buffer()
-        .set_text(&config.borrow().custom_vocabulary);
-    {
-        let cfg_cell = config.clone();
-        let cb = callbacks.on_config_changed.clone();
-        vocab_view.buffer().connect_changed(move |buf| {
-            let text = buf
-                .text(&buf.start_iter(), &buf.end_iter(), false)
-                .to_string();
-            {
-                let mut cfg = cfg_cell.borrow_mut();
-                cfg.custom_vocabulary = text;
-                let _ = cfg.save();
-            }
-            cb();
-        });
-    }
-    let vocab_scroll = ScrolledWindow::builder()
-        .min_content_height(64)
-        .max_content_height(96)
-        .child(&vocab_view)
-        .build();
-    let vocab_frame = Frame::builder().child(&vocab_scroll).build();
-
-    let vocab_box = GtkBox::builder()
+    let prompt_inner = GtkBox::builder()
         .orientation(Orientation::Vertical)
-        .spacing(4)
+        .spacing(8)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
         .build();
-    vocab_box.append(
-        &Label::builder()
-            .label(tr(lang, "vocab_title"))
-            .css_classes(["heading"])
-            .xalign(0.0)
-            .margin_bottom(4)
-            .build(),
-    );
-    vocab_box.append(&vocab_frame);
-    vocab_box.append(
-        &Label::builder()
-            .label(tr(lang, "vocab_hint"))
-            .css_classes(["dim-label", "caption"])
-            .xalign(0.0)
-            .wrap(true)
-            .margin_top(4)
-            .build(),
-    );
-    group_prompt.add(&vocab_box);
+    prompt_inner.append(&prompt_scroll);
+    prompt_inner.append(&prompt_footer);
+    let prompt_content_row = adw::PreferencesRow::builder()
+        .activatable(false)
+        .selectable(false)
+        .child(&prompt_inner)
+        .build();
+    prompt_expander.add_row(&prompt_content_row);
+    group_prompt.add(&prompt_expander);
     page_providers.add(&group_prompt);
 
     // -----------------------------------------------------------------------
@@ -1025,6 +1206,7 @@ fn show_settings_window_at(
         let cfg_cell = config.clone();
         let api_cell = api_keys.clone();
         let paster_cell = paster.clone();
+        let updates_cell = model_updates.clone();
         let cbs = callbacks.clone();
         let parent_w = parent.downgrade();
         let win_w = window.downgrade();
@@ -1057,10 +1239,19 @@ fn show_settings_window_at(
             let cfg_r = cfg_cell.clone();
             let api_r = api_cell.clone();
             let paster_r = paster_cell.clone();
+            let updates_r = updates_cell.clone();
             let cbs_r = cbs.clone();
             glib::idle_add_local_once(move || {
                 if let Some(p) = parent_reopen.upgrade() {
-                    show_settings_window_at(&p, cfg_r, api_r, paster_r, cbs_r, Some("appearance"));
+                    show_settings_window_at(
+                        &p,
+                        cfg_r,
+                        api_r,
+                        paster_r,
+                        updates_r,
+                        cbs_r,
+                        Some("appearance"),
+                    );
                 }
             });
         });
@@ -1399,4 +1590,592 @@ fn set_autostart_enabled(enabled: bool) -> Result<(), String> {
         "[Desktop Entry]\nType=Application\nName=GnomeASR\nExec={exec_line}\nIcon={APP_ID}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
     );
     fs::write(&path, content).map_err(|e| format!("Failed to write autostart: {e}"))
+}
+
+#[derive(Clone)]
+struct ActiveDownload {
+    cancel: Arc<AtomicBool>,
+    progress: Arc<Mutex<DownloadProgress>>,
+    error: Arc<Mutex<Option<String>>>,
+    done: Arc<AtomicBool>,
+}
+
+fn local_status_subtitle(lang: UiLanguage) -> String {
+    let installed = local::installed_pack_ids();
+    if installed.is_empty() {
+        return tr(lang, "local_status_empty").to_string();
+    }
+    let noun = if installed.len() == 1 {
+        tr(lang, "local_packs_singular")
+    } else {
+        tr(lang, "local_packs_plural")
+    };
+    let size = local::format_bytes(local::total_installed_bytes());
+    format!("{} {noun} · {size}", installed.len())
+}
+
+fn pack_matches_query(pack: &PackSpec, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let q = query.to_ascii_lowercase();
+    pack.name.to_ascii_lowercase().contains(&q)
+        || pack.id.to_ascii_lowercase().contains(&q)
+        || pack
+            .langs
+            .iter()
+            .any(|code| code.to_ascii_lowercase().contains(&q))
+}
+
+fn build_local_group(
+    lang: UiLanguage,
+    config: Rc<RefCell<Config>>,
+    model_updates: Rc<RefCell<ModelUpdateSummary>>,
+    callbacks: SettingsCallbacks,
+) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder()
+        .title(glib::markup_escape_text(tr(lang, "group_local")))
+        .build();
+
+    let status_row = adw::ActionRow::builder()
+        .title(tr(lang, "local_status_row"))
+        .subtitle(local_status_subtitle(lang))
+        .use_markup(false)
+        .build();
+    let update_pill = Label::builder()
+        .css_classes(["asr-update-pill"])
+        .valign(Align::Center)
+        .visible(false)
+        .build();
+    let check_btn = Button::builder()
+        .label(tr(lang, "local_check_updates_btn"))
+        .valign(Align::Center)
+        .css_classes(["flat"])
+        .build();
+    let status_suffix = GtkBox::builder()
+        .orientation(Orientation::Horizontal)
+        .spacing(8)
+        .valign(Align::Center)
+        .build();
+    status_suffix.append(&update_pill);
+    status_suffix.append(&check_btn);
+    status_row.add_suffix(&status_suffix);
+    group.add(&status_row);
+
+    let auto_check_row = adw::SwitchRow::builder()
+        .title(tr(lang, "local_auto_check_row"))
+        .subtitle(tr(lang, "local_auto_check_desc"))
+        .active(config.borrow().local_check_model_updates)
+        .use_markup(false)
+        .build();
+    {
+        let cfg_cell = config.clone();
+        let cb = callbacks.on_config_changed.clone();
+        auto_check_row.connect_active_notify(move |row| {
+            {
+                let mut cfg = cfg_cell.borrow_mut();
+                cfg.local_check_model_updates = row.is_active();
+                let _ = cfg.save();
+            }
+            cb();
+        });
+    }
+    group.add(&auto_check_row);
+
+    let unload_labels = [
+        tr(lang, "local_unload_immediately"),
+        tr(lang, "local_unload_1m"),
+        tr(lang, "local_unload_5m"),
+        tr(lang, "local_unload_15m"),
+        tr(lang, "local_unload_never"),
+    ];
+    let unload_list = StringList::new(&unload_labels);
+    let initial_unload_idx = match config.borrow().local_unload_mode {
+        LocalUnloadMode::Immediately => 0,
+        LocalUnloadMode::After1Min => 1,
+        LocalUnloadMode::After5Min => 2,
+        LocalUnloadMode::After15Min => 3,
+        LocalUnloadMode::Never => 4,
+    };
+    let unload_row = adw::ComboRow::builder()
+        .title(tr(lang, "local_unload_row"))
+        .subtitle(tr(lang, "local_unload_desc"))
+        .subtitle_lines(2)
+        .model(&unload_list)
+        .selected(initial_unload_idx)
+        .use_markup(false)
+        .build();
+    {
+        let cfg_cell = config.clone();
+        let cb = callbacks.on_config_changed.clone();
+        unload_row.connect_selected_notify(move |row| {
+            let mode = match row.selected() {
+                0 => LocalUnloadMode::Immediately,
+                1 => LocalUnloadMode::After1Min,
+                3 => LocalUnloadMode::After15Min,
+                4 => LocalUnloadMode::Never,
+                _ => LocalUnloadMode::After5Min,
+            };
+            {
+                let mut cfg = cfg_cell.borrow_mut();
+                cfg.local_unload_mode = mode;
+                let _ = cfg.save();
+            }
+            cb();
+        });
+    }
+    group.add(&unload_row);
+
+    let initial_loaded = local::is_loaded();
+    let ram_row = adw::ActionRow::builder()
+        .title(tr(lang, "local_ram_row"))
+        .subtitle(if initial_loaded {
+            tr(lang, "local_ram_loaded")
+        } else {
+            tr(lang, "local_ram_idle")
+        })
+        .use_markup(false)
+        .build();
+    let unload_now_btn = Button::builder()
+        .label(tr(lang, "local_unload_now_btn"))
+        .valign(Align::Center)
+        .sensitive(initial_loaded)
+        .css_classes(["flat"])
+        .build();
+    ram_row.add_suffix(&unload_now_btn);
+    group.add(&ram_row);
+
+    let packs_box = GtkBox::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(8)
+        .margin_top(12)
+        .build();
+
+    let search_entry = SearchEntry::builder()
+        .placeholder_text(tr(lang, "local_search_placeholder"))
+        .build();
+    packs_box.append(&search_entry);
+
+    let featured_list = ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
+    packs_box.append(&featured_list);
+
+    let all_expander = adw::ExpanderRow::builder()
+        .title(tr(lang, "local_other_packs_title"))
+        .use_markup(false)
+        .build();
+    let all_list = ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
+    all_list.append(&all_expander);
+    packs_box.append(&all_list);
+    group.add(&packs_box);
+
+    let expander_rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::new(RefCell::new(Vec::new()));
+    let active_downloads: Rc<RefCell<HashMap<String, ActiveDownload>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let download_errors: Rc<RefCell<HashMap<String, String>>> =
+        Rc::new(RefCell::new(HashMap::new()));
+    let status_note: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+
+    type RebuildFn = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+    let rebuild_ref: RebuildFn = Rc::new(RefCell::new(None));
+
+    let refresh_status_ui: Rc<dyn Fn()> = {
+        let status_row_w = status_row.downgrade();
+        let pill_w = update_pill.downgrade();
+        let ram_row_w = ram_row.downgrade();
+        let unload_w = unload_now_btn.downgrade();
+        let updates_cell = model_updates.clone();
+        let note_cell = status_note.clone();
+        Rc::new(move || {
+            if let Some(row) = status_row_w.upgrade() {
+                let mut sub = local_status_subtitle(lang);
+                if let Some(note) = note_cell.borrow().as_ref() {
+                    sub = format!("{sub} · {note}");
+                }
+                row.set_subtitle(&sub);
+            }
+            if let Some(pill) = pill_w.upgrade() {
+                let upd = updates_cell.borrow();
+                if upd.requires_app_update {
+                    pill.set_label(tr(lang, "local_app_update_required"));
+                    pill.set_visible(true);
+                } else if upd.has_updates() {
+                    pill.set_label(tr(lang, "local_updates_available_badge"));
+                    pill.set_visible(true);
+                } else {
+                    pill.set_visible(false);
+                }
+            }
+            let loaded = local::is_loaded();
+            if let Some(row) = ram_row_w.upgrade() {
+                row.set_subtitle(if loaded {
+                    tr(lang, "local_ram_loaded")
+                } else {
+                    tr(lang, "local_ram_idle")
+                });
+            }
+            if let Some(btn) = unload_w.upgrade() {
+                btn.set_sensitive(loaded);
+            }
+        })
+    };
+    {
+        let refresh = refresh_status_ui.clone();
+        unload_now_btn.connect_clicked(move |_| {
+            local::unload_now();
+            refresh();
+        });
+    }
+
+    let build_pack_row = {
+        let updates_cell = model_updates.clone();
+        let downloads_cell = active_downloads.clone();
+        let errors_cell = download_errors.clone();
+        let on_changed = callbacks.on_local_models_changed.clone();
+        let rebuild_cell = rebuild_ref.clone();
+        let refresh_status = refresh_status_ui.clone();
+        Rc::new(move |pack: PackSpec| -> adw::ActionRow {
+            let installed = local::is_pack_installed(&pack.id);
+            let has_update = installed && {
+                let u = updates_cell.borrow();
+                u.core_updatable || u.updatable_packs.iter().any(|id| id == &pack.id)
+            };
+            let dl_state = downloads_cell.borrow().get(&pack.id).cloned();
+            let err_opt = errors_cell.borrow().get(&pack.id).cloned();
+
+            let mut sub_parts = vec![pack.langs.join(", "), local::format_bytes(pack.gz_size)];
+            if pack.id == local::RECOMMENDED_PACK_ID && !installed {
+                sub_parts.push(tr(lang, "local_recommended").to_string());
+            }
+            if let Some(ref e) = err_opt {
+                sub_parts.push(format!("{}: {e}", tr(lang, "local_download_failed")));
+            }
+
+            let row = adw::ActionRow::builder()
+                .title(&pack.name)
+                .subtitle(sub_parts.join(" · "))
+                .use_markup(false)
+                .build();
+
+            let suffix = GtkBox::builder()
+                .orientation(Orientation::Horizontal)
+                .spacing(6)
+                .valign(Align::Center)
+                .build();
+
+            if let Some(dl) = dl_state {
+                let bar = ProgressBar::builder()
+                    .width_request(110)
+                    .valign(Align::Center)
+                    .show_text(true)
+                    .build();
+                {
+                    let p = dl.progress.lock().ok();
+                    if let Some(p) = p {
+                        let frac = (p.downloaded_bytes as f64 / p.total_bytes.max(1) as f64)
+                            .clamp(0.0, 1.0);
+                        bar.set_fraction(frac);
+                        bar.set_text(Some(&format!("{:.0}%", frac * 100.0)));
+                    }
+                }
+                let cancel_btn = Button::builder()
+                    .icon_name("process-stop-symbolic")
+                    .tooltip_text(tr(lang, "local_cancel_tip"))
+                    .css_classes(["flat", "circular"])
+                    .valign(Align::Center)
+                    .build();
+                let cancel_flag = dl.cancel.clone();
+                cancel_btn.connect_clicked(move |_| {
+                    cancel_flag.store(true, Ordering::Relaxed);
+                });
+                suffix.append(&bar);
+                suffix.append(&cancel_btn);
+
+                let bar_w = bar.downgrade();
+                let dl_poll = dl.clone();
+                let dl_map = downloads_cell.clone();
+                let err_map = errors_cell.clone();
+                let pack_id = pack.id.clone();
+                let on_changed_p = on_changed.clone();
+                let rebuild_p = rebuild_cell.clone();
+                let refresh_status_p = refresh_status.clone();
+                glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+                    if let Some(b) = bar_w.upgrade() {
+                        if let Ok(p) = dl_poll.progress.lock() {
+                            let frac = (p.downloaded_bytes as f64 / p.total_bytes.max(1) as f64)
+                                .clamp(0.0, 1.0);
+                            b.set_fraction(frac);
+                            b.set_text(Some(&format!("{:.0}%", frac * 100.0)));
+                        }
+                    } else if !dl_poll.done.load(Ordering::Relaxed) {
+                        return glib::ControlFlow::Continue;
+                    }
+
+                    if dl_poll.done.load(Ordering::Relaxed) {
+                        dl_map.borrow_mut().remove(&pack_id);
+                        if let Ok(mut e) = dl_poll.error.lock() {
+                            if let Some(msg) = e.take() {
+                                if msg != "Download cancelled" {
+                                    err_map.borrow_mut().insert(pack_id.clone(), msg);
+                                }
+                            } else {
+                                err_map.borrow_mut().remove(&pack_id);
+                            }
+                        }
+                        on_changed_p();
+                        refresh_status_p();
+                        if let Some(rebuild) = rebuild_p.borrow().as_ref() {
+                            rebuild();
+                        }
+                        return glib::ControlFlow::Break;
+                    }
+
+                    glib::ControlFlow::Continue
+                });
+            } else {
+                let start_download = {
+                    let downloads_s = downloads_cell.clone();
+                    let errors_s = errors_cell.clone();
+                    let pack_id = pack.id.clone();
+                    let rebuild_s = rebuild_cell.clone();
+                    Rc::new(move || {
+                        if downloads_s.borrow().contains_key(&pack_id) {
+                            return;
+                        }
+                        errors_s.borrow_mut().remove(&pack_id);
+                        let dl = ActiveDownload {
+                            cancel: Arc::new(AtomicBool::new(false)),
+                            progress: Arc::new(Mutex::new(DownloadProgress {
+                                downloaded_bytes: 0,
+                                total_bytes: 1,
+                                current_file: String::new(),
+                            })),
+                            error: Arc::new(Mutex::new(None)),
+                            done: Arc::new(AtomicBool::new(false)),
+                        };
+                        downloads_s.borrow_mut().insert(pack_id.clone(), dl.clone());
+
+                        let pid_bg = pack_id.clone();
+                        let dl_bg = dl.clone();
+                        std::thread::spawn(move || {
+                            let prog_bg = dl_bg.progress.clone();
+                            let res =
+                                local::download_pack(&pid_bg, dl_bg.cancel.clone(), move |p| {
+                                    if let Ok(mut guard) = prog_bg.lock() {
+                                        *guard = p;
+                                    }
+                                });
+                            if let Err(err) = res
+                                && let Ok(mut guard) = dl_bg.error.lock()
+                            {
+                                *guard = Some(err);
+                            }
+                            dl_bg.done.store(true, Ordering::Relaxed);
+                        });
+
+                        if let Some(rebuild) = rebuild_s.borrow().as_ref() {
+                            rebuild();
+                        }
+                    })
+                };
+
+                if installed {
+                    if has_update {
+                        let upd_btn = Button::builder()
+                            .label(tr(lang, "local_update_btn"))
+                            .css_classes(["suggested-action", "pill"])
+                            .valign(Align::Center)
+                            .build();
+                        let start = start_download.clone();
+                        upd_btn.connect_clicked(move |_| start());
+                        suffix.append(&upd_btn);
+                    } else {
+                        let badge = Label::builder()
+                            .label(tr(lang, "local_installed_badge"))
+                            .css_classes(["dim-label", "caption"])
+                            .valign(Align::Center)
+                            .build();
+                        suffix.append(&badge);
+                    }
+                    let rm_btn = Button::builder()
+                        .icon_name("user-trash-symbolic")
+                        .tooltip_text(tr(lang, "local_remove_tip"))
+                        .css_classes(["flat", "circular"])
+                        .valign(Align::Center)
+                        .build();
+                    let pid_rm = pack.id.clone();
+                    let on_changed_rm = on_changed.clone();
+                    let rebuild_rm = rebuild_cell.clone();
+                    let refresh_status_rm = refresh_status.clone();
+                    rm_btn.connect_clicked(move |_| {
+                        let _ = local::remove_pack(&pid_rm);
+                        on_changed_rm();
+                        refresh_status_rm();
+                        if let Some(rebuild) = rebuild_rm.borrow().as_ref() {
+                            rebuild();
+                        }
+                    });
+                    suffix.append(&rm_btn);
+                } else {
+                    let dl_btn = Button::builder()
+                        .label(tr(lang, "local_download_btn"))
+                        .css_classes(["pill"])
+                        .valign(Align::Center)
+                        .build();
+                    dl_btn.connect_clicked(move |_| start_download());
+                    suffix.append(&dl_btn);
+                }
+            }
+
+            row.add_suffix(&suffix);
+            row
+        })
+    };
+
+    let rebuild_lists: Rc<dyn Fn()> = {
+        let featured_w = featured_list.downgrade();
+        let all_list_w = all_list.downgrade();
+        let expander_w = all_expander.downgrade();
+        let expander_rows_cell = expander_rows.clone();
+        let search_w = search_entry.downgrade();
+        let downloads_cell = active_downloads.clone();
+        let builder = build_pack_row.clone();
+        let refresh_status = refresh_status_ui.clone();
+        Rc::new(move || {
+            let (Some(featured), Some(all_list), Some(expander)) = (
+                featured_w.upgrade(),
+                all_list_w.upgrade(),
+                expander_w.upgrade(),
+            ) else {
+                return;
+            };
+            while let Some(child) = featured.first_child() {
+                featured.remove(&child);
+            }
+            for old_row in expander_rows_cell.borrow_mut().drain(..) {
+                expander.remove(&old_row);
+            }
+
+            let query = search_w
+                .upgrade()
+                .map(|e| e.text().to_string())
+                .unwrap_or_default();
+            let trimmed_q = query.trim();
+
+            let manifest = local::active_manifest();
+            let mut featured_count = 0usize;
+            let mut other_count = 0usize;
+
+            for pack in manifest.packs {
+                if !pack_matches_query(&pack, trimmed_q) {
+                    continue;
+                }
+                let is_installed = local::is_pack_installed(&pack.id);
+                let is_downloading = downloads_cell.borrow().contains_key(&pack.id);
+                let is_featured =
+                    is_installed || is_downloading || pack.id == local::RECOMMENDED_PACK_ID;
+
+                let row = builder(pack);
+                if is_featured {
+                    featured.append(&row);
+                    featured_count += 1;
+                } else {
+                    expander.add_row(&row);
+                    expander_rows_cell.borrow_mut().push(row);
+                    other_count += 1;
+                }
+            }
+
+            featured.set_visible(featured_count > 0);
+            expander.set_title(&format!(
+                "{} ({other_count})",
+                tr(lang, "local_other_packs_title")
+            ));
+            all_list.set_visible(other_count > 0);
+            if !trimmed_q.is_empty() && other_count > 0 {
+                expander.set_expanded(true);
+            }
+            refresh_status();
+        })
+    };
+    *rebuild_ref.borrow_mut() = Some(rebuild_lists.clone());
+
+    {
+        let rebuild_search = rebuild_lists.clone();
+        search_entry.connect_search_changed(move |_| {
+            rebuild_search();
+        });
+    }
+
+    {
+        let check_w = check_btn.downgrade();
+        let updates_cell = model_updates.clone();
+        let cfg_cell = config.clone();
+        let note_cell = status_note.clone();
+        let on_changed = callbacks.on_local_models_changed.clone();
+        let rebuild_chk = rebuild_lists.clone();
+        let refresh_status_chk = refresh_status_ui.clone();
+        check_btn.connect_clicked(move |_| {
+            if let Some(b) = check_w.upgrade() {
+                b.set_sensitive(false);
+                b.set_label(tr(lang, "local_checking_updates"));
+            }
+            *note_cell.borrow_mut() = None;
+            refresh_status_chk();
+
+            let check_done_w = check_w.clone();
+            let updates_done = updates_cell.clone();
+            let cfg_done = cfg_cell.clone();
+            let note_done = note_cell.clone();
+            let on_changed_done = on_changed.clone();
+            let rebuild_done = rebuild_chk.clone();
+            let refresh_status_done = refresh_status_chk.clone();
+
+            glib::spawn_future_local(async move {
+                let res = gio::spawn_blocking(local::check_model_updates).await;
+                if let Some(b) = check_done_w.upgrade() {
+                    b.set_sensitive(true);
+                    b.set_label(tr(lang, "local_check_updates_btn"));
+                }
+                match res {
+                    Ok(Ok(summary)) => {
+                        let has = summary.has_updates();
+                        let req_app = summary.requires_app_update;
+                        *updates_done.borrow_mut() = summary;
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        {
+                            let mut cfg = cfg_done.borrow_mut();
+                            cfg.local_last_update_check_ts = now;
+                            let _ = cfg.save();
+                        }
+                        *note_done.borrow_mut() = if req_app {
+                            Some(tr(lang, "local_app_update_required").to_string())
+                        } else if !has {
+                            Some(tr(lang, "local_models_uptodate").to_string())
+                        } else {
+                            None
+                        };
+                        on_changed_done();
+                        rebuild_done();
+                    }
+                    _ => {
+                        *note_done.borrow_mut() =
+                            Some(tr(lang, "local_check_updates_failed").to_string());
+                        refresh_status_done();
+                    }
+                }
+            });
+        });
+    }
+
+    rebuild_lists();
+    group
 }

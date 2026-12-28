@@ -1,12 +1,14 @@
 use crate::about;
 use crate::audio::{self, AudioCapture, MIN_VALID_SAMPLES};
 use crate::config::{
-    APP_ID, ApiKeys, Config, PasteBackend, Provider, ThemePreference, TranscriptionTarget,
+    APP_ID, ApiKeys, Config, LocalUnloadMode, PasteBackend, Provider, ThemePreference,
+    TranscriptionTarget,
 };
 use crate::editor::{VoiceEditorCallbacks, VoiceEditorController};
 use crate::gemini::{self, GeminiTranscriptionRequest};
 use crate::groq::{self, TranscriptionRequest};
 use crate::i18n::tr;
+use crate::local::{self, ModelUpdateSummary};
 use crate::paste::{self, PortalPaster};
 use crate::settings::{self, SettingsCallbacks};
 use crate::shortcuts::{self, format_binding_display};
@@ -126,6 +128,21 @@ fn ensure_app_css() {
                 .asr-dot-warn {
                     color: #f43f5e;
                 }
+                .asr-badge-dot {
+                    min-width: 8px;
+                    min-height: 8px;
+                    border-radius: 999px;
+                    background-color: #f97316;
+                    border: 1.5px solid @window_bg_color;
+                }
+                .asr-update-pill {
+                    padding: 2px 8px;
+                    border-radius: 999px;
+                    background-color: alpha(#f97316, 0.16);
+                    color: #f97316;
+                    font-size: 0.78em;
+                    font-weight: 700;
+                }
                 ",
             );
             gtk::style_context_add_provider_for_display(
@@ -186,6 +203,7 @@ struct Widgets {
     title_lbl: Label,
     about_btn: Button,
     settings_btn: Button,
+    settings_badge_dot: GtkBox,
 
     backdrop_area: DrawingArea,
     idle_box: GtkBox,
@@ -237,6 +255,7 @@ pub struct AppController {
     config: Rc<RefCell<Config>>,
     api_keys: Rc<RefCell<ApiKeys>>,
     paster: Rc<PortalPaster>,
+    model_updates: Rc<RefCell<ModelUpdateSummary>>,
     tray: RefCell<Option<Rc<TrayHandle>>>,
     editor: RefCell<Option<Rc<VoiceEditorController>>>,
     widgets: Widgets,
@@ -251,6 +270,7 @@ pub struct AppController {
     audio_level: Cell<f32>,
     rec_timer_id: RefCell<Option<glib::SourceId>>,
     idle_reset_id: RefCell<Option<glib::SourceId>>,
+    unload_timer_id: RefCell<Option<glib::SourceId>>,
     syncing_switch: Cell<bool>,
     syncing_success_text: Cell<bool>,
 }
@@ -269,11 +289,15 @@ impl AppController {
         }
 
         let widgets = build_window(app, &config);
+        let model_updates = Rc::new(RefCell::new(
+            local::recompute_updates_against_active_manifest(),
+        ));
         let ctrl = Rc::new(Self {
             app: app.clone(),
             config: Rc::new(RefCell::new(config)),
             api_keys: Rc::new(RefCell::new(api_keys)),
             paster: Rc::new(PortalPaster::new()),
+            model_updates,
             tray: RefCell::new(None),
             editor: RefCell::new(None),
             widgets,
@@ -286,6 +310,7 @@ impl AppController {
             audio_level: Cell::new(0.0),
             rec_timer_id: RefCell::new(None),
             idle_reset_id: RefCell::new(None),
+            unload_timer_id: RefCell::new(None),
             syncing_switch: Cell::new(false),
             syncing_success_text: Cell::new(false),
         });
@@ -296,7 +321,74 @@ impl AppController {
         }
         ctrl.init_tray(!start_hidden);
         ctrl.refresh_ui();
+        ctrl.maybe_check_model_updates_on_startup();
         ctrl
+    }
+
+    fn maybe_check_model_updates_on_startup(self: &Rc<Self>) {
+        let should_check = {
+            let cfg = self.config.borrow();
+            if !cfg.local_check_model_updates || !local::is_local_ready() {
+                false
+            } else {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                now.saturating_sub(cfg.local_last_update_check_ts)
+                    >= local::UPDATE_CHECK_INTERVAL_SECS
+            }
+        };
+        if !should_check {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let res = gio::spawn_blocking(local::check_model_updates).await;
+            let Some(ctrl) = weak.upgrade() else {
+                return;
+            };
+            if let Ok(Ok(summary)) = res {
+                *ctrl.model_updates.borrow_mut() = summary;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                {
+                    let mut cfg = ctrl.config.borrow_mut();
+                    cfg.local_last_update_check_ts = now;
+                    let _ = cfg.save();
+                }
+                ctrl.refresh_ui();
+            }
+        });
+    }
+
+    fn schedule_local_unload(self: &Rc<Self>, generation: u64) {
+        if let Some(id) = self.unload_timer_id.borrow_mut().take() {
+            id.remove();
+        }
+        let mode = self.config.borrow().local_unload_mode;
+        match mode {
+            LocalUnloadMode::Immediately => {
+                local::unload_if_generation(generation);
+            }
+            LocalUnloadMode::Never => {}
+            LocalUnloadMode::After1Min
+            | LocalUnloadMode::After5Min
+            | LocalUnloadMode::After15Min => {
+                if let Some(dur) = mode.as_duration() {
+                    let weak = Rc::downgrade(self);
+                    let id = glib::timeout_add_local_once(dur, move || {
+                        if let Some(ctrl) = weak.upgrade() {
+                            ctrl.unload_timer_id.borrow_mut().take();
+                        }
+                        local::unload_if_generation(generation);
+                    });
+                    *self.unload_timer_id.borrow_mut() = Some(id);
+                }
+            }
+        }
     }
 
     fn init_tray(self: &Rc<Self>, visible: bool) {
@@ -819,14 +911,19 @@ impl AppController {
         *self.last_wav.borrow_mut() = None;
         self.active_request_target.set(None);
 
-        let (provider, lang) = {
+        let (provider, lang, dict_lang) = {
             let cfg = self.config.borrow();
-            (cfg.provider, cfg.ui_language)
+            (cfg.provider, cfg.ui_language, cfg.language)
         };
-        if !self.api_keys.borrow().has_key(provider) {
+        let provider_ready = match provider {
+            Provider::Local => local::is_local_ready(),
+            _ => self.api_keys.borrow().has_key(provider),
+        };
+        if !provider_ready {
             let key_msg = match provider {
                 Provider::Groq => tr(lang, "missing_api_key_groq"),
                 Provider::Gemini => tr(lang, "missing_api_key_gemini"),
+                Provider::Local => tr(lang, "missing_local_model"),
             };
             *self.status.borrow_mut() = UiStatus::Failure {
                 message: key_msg.to_string(),
@@ -852,6 +949,17 @@ impl AppController {
                 self.audio_level.set(0.0);
                 *self.status.borrow_mut() = UiStatus::Recording;
                 self.start_recording_timer();
+                if provider == Provider::Local {
+                    if let Some(id) = self.unload_timer_id.borrow_mut().take() {
+                        id.remove();
+                    }
+                    glib::spawn_future_local(async move {
+                        let _ = gio::spawn_blocking(move || {
+                            local::preload_for_language(dict_lang);
+                        })
+                        .await;
+                    });
+                }
                 self.refresh_ui();
             }
             Err(err) => {
@@ -1005,7 +1113,11 @@ impl AppController {
     ) {
         self.cancel_timers();
         self.active_request_target.set(Some(target));
-        *self.status.borrow_mut() = UiStatus::Uploading;
+        *self.status.borrow_mut() = if target == TranscriptionTarget::Local {
+            UiStatus::Transcribing
+        } else {
+            UiStatus::Uploading
+        };
         self.refresh_ui();
 
         let c = self.clone();
@@ -1015,6 +1127,7 @@ impl AppController {
                 prompt,
                 temperature,
                 custom_vocabulary,
+                local_unload_mode,
                 auto_paste,
                 paste_backend,
                 paste_shortcut,
@@ -1026,6 +1139,7 @@ impl AppController {
                     groq::compose_whisper_prompt(&cfg.style_prompt, &cfg.custom_vocabulary),
                     cfg.temperature,
                     cfg.custom_vocabulary.clone(),
+                    cfg.local_unload_mode,
                     cfg.auto_paste,
                     cfg.paste_backend,
                     cfg.paste_shortcut,
@@ -1064,6 +1178,32 @@ impl AppController {
                         source_text: None,
                     })
                     .await
+                }
+                TranscriptionTarget::Local => {
+                    if let Some(id) = c.unload_timer_id.borrow_mut().take() {
+                        id.remove();
+                    }
+                    let wav_bytes = wav.as_ref().clone();
+                    let vocab = custom_vocabulary.clone();
+                    let unload_now = local_unload_mode == LocalUnloadMode::Immediately;
+                    match gio::spawn_blocking(move || {
+                        local::transcribe_wav(&wav_bytes, language, &vocab, unload_now)
+                    })
+                    .await
+                    {
+                        Ok(Ok((text, generation))) => {
+                            c.schedule_local_unload(generation);
+                            Ok(text)
+                        }
+                        Ok(Err(err)) => {
+                            c.schedule_local_unload(local::current_generation());
+                            Err(err)
+                        }
+                        Err(_) => {
+                            c.schedule_local_unload(local::current_generation());
+                            Err("Local transcription worker panicked".to_string())
+                        }
+                    }
                 }
             };
 
@@ -1297,7 +1437,7 @@ impl AppController {
         let active_target = self.config.borrow().active_target();
         let available = {
             let keys = self.api_keys.borrow();
-            TranscriptionTarget::available_for(&keys)
+            TranscriptionTarget::available_for(&keys, local::is_local_ready())
         };
 
         let box_root = GtkBox::builder()
@@ -1373,7 +1513,7 @@ impl AppController {
         };
         let alternatives: Vec<TranscriptionTarget> = {
             let keys = self.api_keys.borrow();
-            TranscriptionTarget::available_for(&keys)
+            TranscriptionTarget::available_for(&keys, local::is_local_ready())
                 .into_iter()
                 .filter(|t| Some(*t) != current_target)
                 .collect()
@@ -1424,7 +1564,7 @@ impl AppController {
         let has_wav = self.last_wav.borrow().is_some();
         let has_alternatives = {
             let keys = self.api_keys.borrow();
-            TranscriptionTarget::available_for(&keys)
+            TranscriptionTarget::available_for(&keys, local::is_local_ready())
                 .into_iter()
                 .any(|t| Some(t) != target)
         };
@@ -1531,10 +1671,16 @@ impl AppController {
                 cfg.max_recording_secs,
             )
         };
-        let (has_any_key, has_active_key) = {
+        let local_ready = local::is_local_ready();
+        let (has_any_provider, has_active_provider) = {
             let keys = self.api_keys.borrow();
-            (keys.has_any(), keys.has_key(active_target.provider()))
+            let active_ok = match active_target.provider() {
+                Provider::Local => local_ready,
+                p => keys.has_key(p),
+            };
+            (keys.has_any() || local_ready, active_ok)
         };
+        let has_model_updates = self.model_updates.borrow().has_updates();
         let status = self.status.borrow().clone();
 
         self.widgets.title_lbl.set_label("GnomeASR");
@@ -1542,8 +1688,20 @@ impl AppController {
             .about_btn
             .set_tooltip_text(Some(tr(lang, "about_title")));
         self.widgets
-            .settings_btn
-            .set_tooltip_text(Some(tr(lang, "settings_title")));
+            .settings_badge_dot
+            .set_visible(has_model_updates);
+        if has_model_updates {
+            let tip = format!(
+                "{} — {}",
+                tr(lang, "settings_title"),
+                tr(lang, "local_updates_available_badge")
+            );
+            self.widgets.settings_btn.set_tooltip_text(Some(&tip));
+        } else {
+            self.widgets
+                .settings_btn
+                .set_tooltip_text(Some(tr(lang, "settings_title")));
+        }
         self.widgets
             .idle_hint_lbl
             .set_label(tr(lang, "ready_to_record"));
@@ -1567,14 +1725,14 @@ impl AppController {
         let is_in_flight = matches!(status, UiStatus::Uploading | UiStatus::Transcribing);
         self.widgets.model_menu_btn.set_sensitive(!is_in_flight);
 
-        if has_any_key {
+        if has_any_provider {
             self.widgets.api_status_btn.set_visible(false);
             self.widgets.model_menu_btn.set_visible(true);
             self.widgets
                 .model_menu_btn
                 .set_tooltip_text(Some(tr(lang, "hud_switch_model_tip")));
             self.widgets.model_dot_lbl.set_label("●");
-            if has_active_key {
+            if has_active_provider {
                 self.widgets.model_dot_lbl.remove_css_class("asr-dot-warn");
                 self.widgets.model_dot_lbl.add_css_class("asr-dot-ok");
             } else {
@@ -1712,22 +1870,45 @@ impl AppController {
     fn open_settings(self: &Rc<Self>) {
         let c_changed = self.clone();
         let c_key = self.clone();
+        let c_local = self.clone();
         let last_target = Cell::new(self.config.borrow().active_target());
+        let last_unload_mode = Cell::new(self.config.borrow().local_unload_mode);
         settings::show_settings_dialog(
             &self.widgets.window,
             self.config.clone(),
             self.api_keys.clone(),
             self.paster.clone(),
+            self.model_updates.clone(),
             SettingsCallbacks {
                 on_config_changed: Rc::new(move || {
-                    let new_target = c_changed.config.borrow().active_target();
+                    let (new_target, new_unload_mode) = {
+                        let cfg = c_changed.config.borrow();
+                        (cfg.active_target(), cfg.local_unload_mode)
+                    };
                     if new_target != last_target.get() {
                         last_target.set(new_target);
                         c_changed.update_failure_retry_target(new_target);
                     }
+                    if new_unload_mode != last_unload_mode.get() {
+                        last_unload_mode.set(new_unload_mode);
+                        if local::is_loaded() {
+                            c_changed.schedule_local_unload(local::current_generation());
+                        }
+                    }
                     c_changed.refresh_ui();
                 }),
                 on_api_key_changed: Rc::new(move || c_key.refresh_ui()),
+                on_local_models_changed: Rc::new(move || {
+                    let updated = local::recompute_updates_against_active_manifest();
+                    let keep_app_flag = c_local.model_updates.borrow().requires_app_update;
+                    let mut next = updated;
+                    if keep_app_flag {
+                        next.requires_app_update = true;
+                        next.remote_api_version = c_local.model_updates.borrow().remote_api_version;
+                    }
+                    *c_local.model_updates.borrow_mut() = next;
+                    c_local.refresh_ui();
+                }),
                 on_apply_theme: Rc::new(apply_theme),
             },
         );
@@ -1743,7 +1924,11 @@ impl AppController {
             ed.cancel_recording();
         }
         self.cancel_timers();
+        if let Some(id) = self.unload_timer_id.borrow_mut().take() {
+            id.remove();
+        }
         *self.capture.borrow_mut() = None;
+        local::unload_now();
         self.app.quit();
     }
 }
@@ -1812,8 +1997,22 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         .icon_name("emblem-system-symbolic")
         .css_classes(["flat", "circular"])
         .build();
+    let settings_badge_dot = GtkBox::builder()
+        .width_request(8)
+        .height_request(8)
+        .halign(Align::End)
+        .valign(Align::Start)
+        .margin_top(4)
+        .margin_end(4)
+        .can_target(false)
+        .visible(false)
+        .css_classes(["asr-badge-dot"])
+        .build();
+    let settings_overlay = Overlay::new();
+    settings_overlay.set_child(Some(&settings_btn));
+    settings_overlay.add_overlay(&settings_badge_dot);
     header_bar.pack_end(&about_btn);
-    header_bar.pack_end(&settings_btn);
+    header_bar.pack_end(&settings_overlay);
 
     let root = GtkBox::builder()
         .orientation(Orientation::Vertical)
@@ -2130,6 +2329,7 @@ fn build_window(app: &adw::Application, config: &Config) -> Widgets {
         title_lbl,
         about_btn,
         settings_btn,
+        settings_badge_dot,
         backdrop_area,
         idle_box,
         idle_hint_lbl,
