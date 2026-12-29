@@ -1,6 +1,6 @@
 [package]
 name = "gnome-asr"
-version = "1.4.0"
+version = "1.4.1"
 edition = "2024"
 description = "Instant RAM-only voice dictation & voice editing for GNOME Wayland powered by Groq Whisper, Gemini Transcribe & Local TinyASR"
 license = "GPL-3.0-or-later"

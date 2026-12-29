@@ -955,7 +955,9 @@ impl AppController {
                     }
                     glib::spawn_future_local(async move {
                         let _ = gio::spawn_blocking(move || {
-                            local::preload_for_language(dict_lang);
+                            let _ = local::run_blocking_on_worker(move || {
+                                local::preload_for_language(dict_lang);
+                            });
                         })
                         .await;
                     });
@@ -1187,13 +1189,19 @@ impl AppController {
                     let vocab = custom_vocabulary.clone();
                     let unload_now = local_unload_mode == LocalUnloadMode::Immediately;
                     match gio::spawn_blocking(move || {
-                        local::transcribe_wav(&wav_bytes, language, &vocab, unload_now)
+                        local::run_blocking_on_worker(move || {
+                            local::transcribe_wav(&wav_bytes, language, &vocab, unload_now)
+                        })
                     })
                     .await
                     {
-                        Ok(Ok((text, generation))) => {
+                        Ok(Ok(Ok((text, generation)))) => {
                             c.schedule_local_unload(generation);
                             Ok(text)
+                        }
+                        Ok(Ok(Err(err))) => {
+                            c.schedule_local_unload(local::current_generation());
+                            Err(err)
                         }
                         Ok(Err(err)) => {
                             c.schedule_local_unload(local::current_generation());

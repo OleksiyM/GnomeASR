@@ -2,6 +2,12 @@
 
 All notable changes to **GnomeASR** will be documented in this file.
 
+## [1.4.1] — 2026-12-29
+
+### Fixed
+- Fixed high idle RSS/PSS (~400+ MB) after unloading local `TinyASR` models on Linux (`glibc`) caused by per-thread 64 MiB malloc arenas accumulated across rotating GLib `GThreadPool` workers and unreleased heap pages.
+- Route all local `TinyASR` preload and transcription work through a single lazy dedicated worker thread (`gnome-asr-local`), drop model instances outside the mutex, drop PCM buffers promptly after `finish()`, and call `libc::malloc_trim(0)` on Linux/glibc after load, transcription, and unload so freed pages return immediately to the OS.
+
 ## [1.4.0] — 2026-12-28
 
 ### Added

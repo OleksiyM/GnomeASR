@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 pub const BUNDLED_MANIFEST_JSON: &str = include_str!("../models-manifest.json");
 pub const REMOTE_MANIFEST_URLS: [&str; 2] = [
@@ -734,6 +734,52 @@ pub fn remove_pack(pack_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+type WorkerJob = Box<dyn FnOnce() + Send>;
+
+static WORKER_TX: OnceLock<Mutex<mpsc::Sender<WorkerJob>>> = OnceLock::new();
+
+fn worker_sender() -> &'static Mutex<mpsc::Sender<WorkerJob>> {
+    WORKER_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<WorkerJob>();
+        std::thread::Builder::new()
+            .name("gnome-asr-local".to_string())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    job();
+                }
+            })
+            .expect("spawn gnome-asr-local worker thread");
+        Mutex::new(tx)
+    })
+}
+
+/// Runs a blocking TinyASR operation on a single lazy dedicated worker thread so glibc
+/// does not allocate 64 MiB per-thread malloc arenas across rotating GLib pool threads.
+pub fn run_blocking_on_worker<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (reply_tx, reply_rx) = mpsc::sync_channel::<T>(1);
+    let job: WorkerJob = Box::new(move || {
+        let _ = reply_tx.send(f());
+    });
+    worker_sender()
+        .lock()
+        .map_err(|_| "Local worker sender mutex poisoned".to_string())?
+        .send(job)
+        .map_err(|_| "Local worker thread stopped".to_string())?;
+    reply_rx
+        .recv()
+        .map_err(|_| "Local worker thread panicked".to_string())
+}
+
+fn reclaim_heap_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        // Return freed pages across all glibc malloc arenas (main + per-thread) back to the OS.
+        libc::malloc_trim(0);
+    }
+}
+
 fn default_threads() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
@@ -753,39 +799,65 @@ pub fn current_generation() -> u64 {
 }
 
 pub fn unload_now() -> bool {
-    let Ok(mut g) = engine_cell().lock() else {
-        return false;
+    let (pack, lid) = {
+        let Ok(mut g) = engine_cell().lock() else {
+            return false;
+        };
+        let pack = g.loaded_pack.take();
+        let lid = g.loaded_lid.take();
+        if pack.is_some() || lid.is_some() {
+            g.generation = g.generation.wrapping_add(1);
+        }
+        (pack, lid)
     };
-    let had = g.loaded_pack.is_some() || g.loaded_lid.is_some();
-    g.loaded_pack = None;
-    g.loaded_lid = None;
+    let had = pack.is_some() || lid.is_some();
+    drop(pack);
+    drop(lid);
     if had {
-        g.generation = g.generation.wrapping_add(1);
+        reclaim_heap_memory();
     }
     had
 }
 
 fn unload_pack_if_loaded(pack_id: &str) {
-    if let Ok(mut g) = engine_cell().lock()
-        && g.loaded_pack.as_ref().is_some_and(|(id, _)| id == pack_id)
-    {
-        g.loaded_pack = None;
-        g.generation = g.generation.wrapping_add(1);
+    let removed = {
+        let Ok(mut g) = engine_cell().lock() else {
+            return;
+        };
+        if g.loaded_pack.as_ref().is_some_and(|(id, _)| id == pack_id) {
+            g.generation = g.generation.wrapping_add(1);
+            g.loaded_pack.take()
+        } else {
+            None
+        }
+    };
+    let had = removed.is_some();
+    drop(removed);
+    if had {
+        reclaim_heap_memory();
     }
 }
 
 pub fn unload_if_generation(expected: u64) -> bool {
-    let Ok(mut g) = engine_cell().lock() else {
-        return false;
+    let (pack, lid) = {
+        let Ok(mut g) = engine_cell().lock() else {
+            return false;
+        };
+        if g.generation != expected {
+            return false;
+        }
+        let pack = g.loaded_pack.take();
+        let lid = g.loaded_lid.take();
+        if pack.is_some() || lid.is_some() {
+            g.generation = g.generation.wrapping_add(1);
+        }
+        (pack, lid)
     };
-    if g.generation != expected {
-        return false;
-    }
-    let had = g.loaded_pack.is_some() || g.loaded_lid.is_some();
-    g.loaded_pack = None;
-    g.loaded_lid = None;
+    let had = pack.is_some() || lid.is_some();
+    drop(pack);
+    drop(lid);
     if had {
-        g.generation = g.generation.wrapping_add(1);
+        reclaim_heap_memory();
     }
     had
 }
@@ -886,27 +958,36 @@ pub fn preload_for_language(language: DictationLanguage) {
         && collect_unique_langs(&installed).len() > 1
         && dir.join(TINYLID_FILE).is_file();
 
-    let Ok(mut state) = engine_cell().lock() else {
-        return;
-    };
+    let mut loaded_anything = false;
+    {
+        let Ok(mut state) = engine_cell().lock() else {
+            return;
+        };
 
-    if let Some(pack_id) = preferred_pack {
-        let already = state
-            .loaded_pack
-            .as_ref()
-            .is_some_and(|(id, _)| id == &pack_id);
-        if !already && let Ok(models) = load_models_from_dir(&dir, &pack_id) {
-            state.loaded_pack = Some((pack_id, models));
+        if let Some(pack_id) = preferred_pack {
+            let already = state
+                .loaded_pack
+                .as_ref()
+                .is_some_and(|(id, _)| id == &pack_id);
+            if !already && let Ok(models) = load_models_from_dir(&dir, &pack_id) {
+                state.loaded_pack = Some((pack_id, models));
+                state.generation = state.generation.wrapping_add(1);
+                loaded_anything = true;
+            }
+        }
+
+        if need_lid
+            && state.loaded_lid.is_none()
+            && let Ok(lid) = load_lid_from_dir(&dir)
+        {
+            state.loaded_lid = Some(lid);
             state.generation = state.generation.wrapping_add(1);
+            loaded_anything = true;
         }
     }
 
-    if need_lid
-        && state.loaded_lid.is_none()
-        && let Ok(lid) = load_lid_from_dir(&dir)
-    {
-        state.loaded_lid = Some(lid);
-        state.generation = state.generation.wrapping_add(1);
+    if loaded_anything {
+        reclaim_heap_memory();
     }
 }
 
@@ -1062,6 +1143,7 @@ fn transcribe_wav_in(
         }
         tx.push(&pcm);
         tx.finish();
+        drop(pcm);
         let mut words = Vec::new();
         for piece in tx {
             words.extend(piece);
@@ -1069,13 +1151,17 @@ fn transcribe_wav_in(
         join_words(&words)
     };
 
-    if unload_immediately {
-        state.loaded_pack = None;
-        state.loaded_lid = None;
-    }
+    let (unloaded_pack, unloaded_lid) = if unload_immediately {
+        (state.loaded_pack.take(), state.loaded_lid.take())
+    } else {
+        (None, None)
+    };
     state.generation = state.generation.wrapping_add(1);
     let generation = state.generation;
     drop(state);
+    drop(unloaded_pack);
+    drop(unloaded_lid);
+    reclaim_heap_memory();
 
     if text.is_empty() {
         return Err("TinyASR returned empty transcription".to_string());
@@ -1212,5 +1298,25 @@ mod tests {
         assert!(app_needed.updatable_packs.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn worker_runs_on_dedicated_single_thread_and_trim_is_safe() {
+        let (name_a, id_a) = run_blocking_on_worker(|| {
+            let t = std::thread::current();
+            (t.name().unwrap_or("").to_string(), t.id())
+        })
+        .expect("first worker call");
+        let (name_b, id_b) = run_blocking_on_worker(|| {
+            let t = std::thread::current();
+            (t.name().unwrap_or("").to_string(), t.id())
+        })
+        .expect("second worker call");
+
+        assert_eq!(name_a, "gnome-asr-local");
+        assert_eq!(name_b, "gnome-asr-local");
+        assert_eq!(id_a, id_b);
+        assert_ne!(id_a, std::thread::current().id());
+        reclaim_heap_memory();
     }
 }
